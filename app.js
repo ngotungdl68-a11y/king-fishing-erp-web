@@ -79,17 +79,17 @@ const svg = (d, s = 18) => h('span', { html: `<svg width="${s}" height="${s}" vi
 // 12 nhóm theo đề xuất V2.2 (tên các nhóm ngoài 02 chờ chủ doanh nghiệp xác nhận)
 const MENU = [
   { label: '01. Tổng quan', icon: I.home, subs: [['Bảng điều hành', 'dieu-hanh'], ['Cảnh báo & nhắc việc', 'canh-bao'], ['Phê duyệt chờ xử lý', 'phe-duyet'], ['Lịch công việc', 'lich']] },
-  // Nhóm 02 theo V2.3: 10 mục con, mỗi mục hai dòng (tên + mô tả đúng bảng mục 2 của đặc tả). Không có menu "Thành phẩm" riêng.
+  // Nhóm 02 theo V2.3, mô tả cập nhật V2.4: 10 mục con, mỗi mục hai dòng (tên + mô tả đúng bảng mục 2 của đặc tả). Không có menu "Thành phẩm" riêng.
   { label: '02. Kế hoạch & Sản xuất', desc: 'Lập kế hoạch và điều hành sản xuất', icon: I.cal, subs: [
     ['Kế hoạch sản xuất', 'ke-hoach', 'Sản xuất mặt hàng gì, bao nhiêu, khi nào'],
     ['Lệnh sản xuất', 'lenh-sx', 'Lập và quản lý từng lệnh sản xuất'],
-    ['Lịch sản xuất', 'lich-sx', 'Sắp xếp lịch theo từng xưởng, từng tổ'],
+    ['Lịch sản xuất', 'lich-sx', 'Sắp xếp lịch theo từng nhóm sản xuất'],
     ['Yêu cầu cấp vật tư', 'cap-vat-tu', 'Đề nghị kho cấp nguyên vật liệu'],
-    ['Phân công sản xuất', 'phan-cong', 'Giao việc cho từng tổ, từng nhân viên'],
+    ['Phân công sản xuất', 'phan-cong', 'Giao việc theo nhân viên và công đoạn'],
     ['Báo cáo sản lượng', 'bao-cao-sl', 'Ghi nhận số lượng sản xuất thực tế'],
     ['Quản lý bán thành phẩm', 'ban-thanh-pham', 'Theo dõi hàng chưa hoàn thiện'],
     ['Yêu cầu nhập thành phẩm', 'nhap-tp', 'Bàn giao sản phẩm đạt chất lượng về kho'],
-    ['Tiến độ sản xuất', 'tien-do', 'Theo dõi tiến độ từng tổ, từng lệnh'],
+    ['Tiến độ sản xuất', 'tien-do', 'Theo dõi tiến độ từng nhóm, từng lệnh'],
     ['Thống kê sản xuất', 'thong-ke', 'Tổng hợp kết quả ngày, tuần, tháng']] },
   { label: '03. Sản phẩm & Nguyên vật liệu', icon: I.clip, route: 'san-pham' },
   { label: '04. Kho & Vật tư sản xuất', icon: I.box, route: 'kho' },

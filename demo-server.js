@@ -478,6 +478,14 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
         addColumn(db, "material_requests", "team_id", "INTEGER");
         addColumn(db, "stock_moves", "lot_no", "TEXT");
         addColumn(db, "skus", "no_restock", "INTEGER NOT NULL DEFAULT 0");
+        addColumn(db, "teams", "parent_id", "INTEGER");
+        addColumn(db, "teams", "product_group", "TEXT");
+        db.exec(`CREATE TABLE IF NOT EXISTS machines (id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, name TEXT NOT NULL, team_id INTEGER REFERENCES teams(id), note TEXT, active INTEGER NOT NULL DEFAULT 1);
+    CREATE TABLE IF NOT EXISTS stage_norms (id INTEGER PRIMARY KEY, team_id INTEGER NOT NULL REFERENCES teams(id), stage_id INTEGER NOT NULL REFERENCES stages(id),
+      qty_per_shift REAL NOT NULL CHECK (qty_per_shift > 0), note TEXT, UNIQUE (team_id, stage_id));`);
+        for (const [c, d] of [["function", "TEXT NOT NULL DEFAULT 'vat_tu'"], ["location", "TEXT"], ["owner", "TEXT"], ["keeper_id", "INTEGER"]]) addColumn(db, "warehouses", c, d);
+        for (const [c, d] of [["manager_id", "INTEGER"], ["start_date", "TEXT"], ["note", "TEXT"]]) addColumn(db, "plan_lines", c, d);
+        addColumn(db, "material_requests", "receiver_id", "INTEGER");
         return db;
       }
       module.exports = { openDb };
@@ -627,8 +635,11 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           const dSX = dep("SX", "S\u1EA3n xu\u1EA5t"), dKT = dep("KT", "K\u1EBF to\xE1n"), dKH = dep("KH", "K\u1EBF ho\u1EA1ch");
           dep("QC", "Ch\u1EA5t l\u01B0\u1EE3ng");
           const ws = (c, n) => db.prepare("INSERT INTO workshops (code, name, department_id) VALUES (?, ?, ?)").run(c, n, dSX).lastInsertRowid;
-          const X01 = ws("X01", "X\u01B0\u1EDFng tr\u1EE5c & th\u1EBBo"), X02 = ws("X02", "X\u01B0\u1EDFng s\u1EA3n xu\u1EA5t phao");
-          db.prepare(`INSERT INTO warehouses (code, name, workshop_id) VALUES ('K01', 'Kho v\u1EADt t\u01B0 X01', ?), ('K02', 'Kho v\u1EADt t\u01B0 X02', ?), ('K03', 'Kho th\xE0nh ph\u1EA9m chung', NULL)`).run(X01, X02);
+          const X01 = ws("X01", "\u0110\u1ECBa \u0111i\u1EC3m s\u1EA3n xu\u1EA5t ch\xEDnh");
+          const whIns = db.prepare(`INSERT INTO warehouses (code, name, workshop_id, function, location, owner) VALUES (?, ?, ?, ?, ?, ?)`);
+          whIns.run("K01", "Kho v\u1EADt t\u01B0 s\u1EA3n xu\u1EA5t", X01, "vat_tu", "Khu A \u2013 t\u1EA7ng tr\u1EC7t", "C\xF4ng ty");
+          whIns.run("K02", "Kho th\xE0nh ph\u1EA9m", X01, "thanh_pham", "Khu B \u2013 t\u1EA7ng tr\u1EC7t", "C\xF4ng ty");
+          whIns.run("K03", "Kho h\xE0ng kinh doanh", X01, "kinh_doanh", "Khu C \u2013 c\u1EEDa h\xE0ng", "C\xF4ng ty");
           db.prepare(`INSERT INTO brands (code, name) VALUES ('KFPRO', 'KF Pro'), ('YG', 'YG'), ('RS', 'RS Raison')`).run();
           db.prepare(`INSERT INTO customers (code, name, is_oem) VALUES ('HL', 'C\xF4ng ty H\u1EA3i Long', 1)`).run();
           const user = (u, n) => db.prepare("INSERT INTO users (username, full_name, password_hash) VALUES (?, ?, ?)").run(u, n, pw).lastInsertRowid;
@@ -652,7 +663,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(code, type, title, wsId, value, Math.round(value * 0.82), period, status, by, checked || null);
           doc("PX-0018", "xuat_vat_tu", "Xu\u1EA5t c\u01B0\u1EDBc PE 0.3 mm cho LSX-024", X01, 865e5, cur, "cho_duyet", hung, chau);
           doc("PX-0031", "xuat_vat_tu", "Xu\u1EA5t khoen inox cho LSX-031", X01, 42e6, cur, "cho_duyet", tung, chau);
-          doc("PX-0035", "xuat_vat_tu", "Xu\u1EA5t keo epoxy cho t\u1ED5 s\u01A1n phao", X02, 25e6, cur, "cho_duyet", tung, null);
+          doc("PX-0035", "xuat_vat_tu", "Xu\u1EA5t keo epoxy cho nh\xF3m phao", X01, 25e6, cur, "cho_duyet", tung, null);
           doc("PX-0040", "xuat_vat_tu", "Xu\u1EA5t ph\u1EE5 ki\u1EC7n \u0111\xF3ng g\xF3i", X01, 6e8, cur, "cho_duyet", tung, chau);
           doc("PX-0009", "xuat_vat_tu", "Xu\u1EA5t c\u01B0\u1EDBc th\xE1ng tr\u01B0\u1EDBc", X01, 12e6, prev, "nhap", tung, null);
           const at = (n) => addDays(n).toISOString();
@@ -671,9 +682,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           const mOng = mat("ONG-CARBON27", "\u1ED0ng carbon 2.7 m", "c\xE2y", "Ph\xF4i c\u1EA7n", 200, 95e3);
           const mKeo = mat("KEO-EPOXY", "Keo epoxy", "kg", "H\xF3a ch\u1EA5t", 20, 21e4);
           const K01 = db.prepare(`SELECT id FROM warehouses WHERE code = 'K01'`).get().id;
-          const K02 = db.prepare(`SELECT id FROM warehouses WHERE code = 'K02'`).get().id;
           db.prepare("UPDATE workshops SET warehouse_id = ? WHERE id = ?").run(K01, X01);
-          db.prepare("UPDATE workshops SET warehouse_id = ? WHERE id = ?").run(K02, X02);
           const yymm = cur.replace("-", "").slice(2);
           const mv = (code, type, wh, m, q, price, by, to, status) => db.prepare(`INSERT INTO stock_moves (code, move_type, warehouse_id, material_id, quantity, unit_price, period, ref, created_by, receiver_id, status, signed_at, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(code, type, wh, m, q, price, cur, "T\u1ED3n \u0111\u1EA7u k\u1EF3", by, to, status, status === "da_ky_nhan" ? (/* @__PURE__ */ new Date()).toISOString() : null, (/* @__PURE__ */ new Date()).toISOString());
@@ -682,7 +691,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           mv(`PN-${yymm}-0003`, "nhap", K01, mKeo, 15, 21e4, tung, chau, "da_ky_nhan");
           mv(`PN-${yymm}-0004`, "nhap", K01, mOng, 640, 95e3, tung, chau, "da_ky_nhan");
           mv(`PX-${yymm}-0001`, "xuat", K01, mCuoc, 1200, 18e3, chau, an, "cho_ky_nhan");
-          seedProduction(db, { cur, users: { hung, tung, chau, an, pw }, X01, X02 });
+          seedProduction(db, { cur, users: { hung, tung, chau, an, pw }, X01 });
           const TPL = {
             vat_tu: ["Thi\u1EBFu v\u1EADt t\u01B0 cho l\u1EC7nh s\u1EA3n xu\u1EA5t", "LSX-", "D\u1EEBng chuy\u1EC1n d\u1EF1 ki\u1EBFn 4 gi\u1EDD"],
             tien_do: ["L\u1EC7nh s\u1EA3n xu\u1EA5t ch\u1EADm ti\u1EBFn \u0111\u1ED9", "LSX-", "Ch\u1EADm giao 1 l\xF4 h\xE0ng"],
@@ -694,7 +703,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             hop_dong_oem: ["H\u1EE3p \u0111\u1ED3ng OEM s\u1EAFp \u0111\u1EBFn h\u1EA1n giao", "OEM-", "Nguy c\u01A1 ph\u1EA1t h\u1EE3p \u0111\u1ED3ng"]
           };
           const groups = Object.keys(TPL), OFF = [-5, -2, 0, 1, 3, -1, 7, null, 0, -9, 2, 14, null], PRS = [0, 1, 2, 1, 3, 2, 0, 2, 1, 3, 1, 2];
-          const STS = ["moi", "dang_xu_ly", "cho_phe_duyet", "dang_xu_ly"], WSS = [X01, X02, X01], PEOPLE = [an, ha, bao, chau, tung];
+          const STS = ["moi", "dang_xu_ly", "cho_phe_duyet", "dang_xu_ly"], WSS = [X01, X01, X01], PEOPLE = [an, ha, bao, chau, tung];
           const ins = db.prepare(`INSERT INTO alerts (code, group_code, priority, content, target, impact, workshop_id, assignee_id, due_date, status, est_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
           for (let i = 0; i < 46; i++) {
             const g = groups[i % 8], t = TPL[g], off = OFF[i % 13];
@@ -704,44 +713,40 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
         tx();
         return true;
       }
-      function seedProduction(db, { cur, users, X01, X02 }) {
+      function seedProduction(db, { cur, users, X01 }) {
         const { hung, tung, chau, an, pw } = users;
         const user = (u, n2) => db.prepare("INSERT INTO users (username, full_name, password_hash) VALUES (?, ?, ?)").run(u, n2, pw).lastInsertRowid;
-        const role = (uid, r, ws, team2) => db.prepare("INSERT INTO user_roles (user_id, role, company_id, workshop_id, team_id) VALUES (?, ?, 1, ?, ?)").run(uid, r, ws || null, team2 || null);
-        const team = (c, n2, ws, leader, note) => db.prepare("INSERT INTO teams (code, name, workshop_id, leader_id, scope_note) VALUES (?, ?, ?, ?, ?)").run(c, n2, ws, leader, note).lastInsertRowid;
+        const role = (uid, r, ws, team2, wh) => db.prepare("INSERT INTO user_roles (user_id, role, company_id, workshop_id, team_id, warehouse_id) VALUES (?, ?, 1, ?, ?, ?)").run(uid, r, ws || null, team2 || null, wh || null);
+        const team = (c, n2, pg, leader, note) => db.prepare("INSERT INTO teams (code, name, workshop_id, product_group, leader_id, scope_note) VALUES (?, ?, ?, ?, ?, ?)").run(c, n2, X01, pg, leader, note).lastInsertRowid;
         const member = (t, u, from) => db.prepare("INSERT INTO team_members (team_id, user_id, valid_from) VALUES (?, ?, ?)").run(t, u, from);
+        const id = (t, c) => db.prepare(`SELECT id FROM ${t} WHERE code = ?`).get(c).id;
         const lan = user("lan", "V\u0169 Th\u1ECB Lan");
         role(lan, "qc");
-        const mai = user("mai", "L\xEA Th\u1ECB Mai");
-        role(mai, "quan_ly_xuong", X02);
-        const duc = user("duc", "Ph\u1EA1m Quang \u0110\u1EE9c");
+        const mai = user("mai", "L\xEA Th\u1ECB Mai"), duc = user("duc", "Ph\u1EA1m Quang \u0110\u1EE9c");
         const duy = user("duy", "Nguy\u1EC5n Duy");
-        role(duy, "kho", X02);
         const hoa = user("hoa", "Ng\xF4 Th\u1ECB Hoa"), phuc = user("phuc", "\u0110\u1EB7ng V\u0103n Ph\xFAc"), trang = user("trang", "B\xF9i Thu Trang");
-        for (const u of [hoa, phuc, trang]) role(u, "nhan_vien", X02);
+        for (const u of [hoa, phuc, trang]) role(u, "nhan_vien", X01);
         const T = {
-          THEO: team("T01", "T\u1ED5 s\u1EA3n xu\u1EA5t th\u1EBBo", X01, tung, "C\u1EAFt d\xE2y, bu\u1ED9c l\u01B0\u1EE1i, th\u1EAFt \u0111\u1EA7u th\u1EBBo, \u0111\xF3ng g\xF3i"),
-          TRUC: team("T02", "T\u1ED5 s\u1EA3n xu\u1EA5t tr\u1EE5c", X01, duc, "C\u1EAFt d\xE2y tr\u1EE5c, l\u1EAFp ph\u1EE5 ki\u1EC7n, cu\u1ED9n"),
-          TAO_HINH: team("T03", "T\u1ED5 t\u1EA1o h\xECnh phao", X02, hoa, "T\u1EA1o h\xECnh, m\xE0i th\xE2n phao"),
-          SON: team("T04", "T\u1ED5 s\u01A1n phao", X02, phuc, "S\u01A1n, ph\u01A1i"),
-          LAP: team("T05", "T\u1ED5 l\u1EAFp r\xE1p & ho\xE0n thi\u1EC7n", X02, trang, "L\u1EAFp r\xE1p, ho\xE0n thi\u1EC7n, \u0111\xF3ng g\xF3i")
+          THEO: team("NTHEO", "Nh\xF3m s\u1EA3n xu\u1EA5t th\u1EBBo", "theo", tung, "Th\u1EBBo c\xE2u c\xE1c lo\u1EA1i"),
+          TRUC: team("NTRUC", "Nh\xF3m s\u1EA3n xu\u1EA5t tr\u1EE5c", "truc", duc, "Tr\u1EE5c c\xE2u c\xE1c lo\u1EA1i"),
+          PHAO: team("NPHAO", "Nh\xF3m s\u1EA3n xu\u1EA5t phao", "phao", mai, "Phao c\xE2u c\xE1c lo\u1EA1i")
         };
+        db.prepare(`UPDATE user_roles SET team_id = ? WHERE user_id = ? AND role = 'quan_ly_xuong'`).run(T.THEO, tung);
         role(duc, "quan_ly_xuong", X01, T.TRUC);
+        role(mai, "quan_ly_xuong", X01, T.PHAO);
+        role(duy, "kho", X01, null, id("warehouses", "K02"));
         const d0 = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
         member(T.THEO, an, d0);
         member(T.TRUC, an, d0);
-        member(T.TAO_HINH, hoa, d0);
-        member(T.SON, phuc, d0);
-        member(T.LAP, trang, d0);
-        const id = (t, c) => db.prepare(`SELECT id FROM ${t} WHERE code = ?`).get(c).id;
-        const K = { [X01]: id("warehouses", "K01"), [X02]: id("warehouses", "K02") };
-        db.prepare("UPDATE workshops SET warehouse_id = ? WHERE id = ?").run(K[X02], X02);
-        db.prepare("UPDATE workshops SET manager_id = ? WHERE id = ?").run(mai, X02);
+        for (const u of [hoa, phuc, trang]) member(T.PHAO, u, d0);
+        const K = { [X01]: id("warehouses", "K01") }, KTP = id("warehouses", "K02");
+        db.prepare("UPDATE workshops SET manager_id = ?, warehouse_id = ? WHERE id = ?").run(tung, K[X01], X01);
+        for (const [w, k] of [["K01", chau], ["K02", duy], ["K03", chau]]) db.prepare("UPDATE warehouses SET keeper_id = ? WHERE code = ?").run(k, w);
         const B = { YG: id("brands", "YG"), RS: id("brands", "RS"), KF: id("brands", "KFPRO") };
         const st = (g, seq2, code, name, fin) => db.prepare("INSERT INTO stages (product_group, seq, code, name, is_final) VALUES (?, ?, ?, ?, ?)").run(g, seq2, code, name, fin ? 1 : 0);
         [["chuan_bi", "Chu\u1EA9n b\u1ECB"], ["cat_day", "C\u1EAFt d\xE2y"], ["buoc_luoi", "Bu\u1ED9c l\u01B0\u1EE1i"], ["that_dau", "Th\u1EAFt \u0111\u1EA7u th\u1EBBo"], ["kiem_tra", "Ki\u1EC3m tra"], ["kiem_cuoi", "Ki\u1EC3m cu\u1ED1i & \u0111\xF3ng h\u1ED9p"]].forEach(([c, n2], i, a) => st("theo", i + 1, c, n2, i === a.length - 1));
         [["chuan_bi", "Chu\u1EA9n b\u1ECB"], ["cat_day", "C\u1EAFt d\xE2y tr\u1EE5c"], ["lap_phu_kien", "L\u1EAFp ph\u1EE5 ki\u1EC7n"], ["kiem_cuoi", "Ki\u1EC3m cu\u1ED1i & cu\u1ED9n"]].forEach(([c, n2], i, a) => st("truc", i + 1, c, n2, i === a.length - 1));
-        [["tao_hinh", "T\u1EA1o h\xECnh th\xE2n"], ["mai", "M\xE0i th\xE2n"], ["son", "S\u01A1n"], ["lap_rap", "L\u1EAFp r\xE1p"], ["hoan_thien", "Ho\xE0n thi\u1EC7n"], ["kiem_cuoi", "QC cu\u1ED1i & \u0111\xF3ng g\xF3i"]].forEach(([c, n2], i, a) => st("phao", i + 1, c, n2, i === a.length - 1));
+        [["tao_hinh", "T\u1EA1o h\xECnh"], ["mai", "M\xE0i"], ["son", "S\u01A1n"], ["lap_rap", "L\u1EAFp r\xE1p"], ["can_chinh", "C\xE2n ch\u1EC9nh"], ["kiem_cuoi", "\u0110\xF3ng g\xF3i & QC cu\u1ED1i"]].forEach(([c, n2], i, a) => st("phao", i + 1, c, n2, i === a.length - 1));
         const finalStage = (g) => db.prepare("SELECT id FROM stages WHERE product_group = ? AND is_final = 1").get(g).id;
         const mat = (c, n2, u, g, min, price) => db.prepare("INSERT INTO materials (code, name, unit, group_name, min_stock, unit_price) VALUES (?, ?, ?, ?, ?, ?)").run(c, n2, u, g, min, price).lastInsertRowid;
         const M = {
@@ -763,7 +768,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
         for (const [m, q] of [[M.L06, 26e4], [M.L08, 18e4], [M.HP, 9e3], [M.TE, 9e3]]) move("nhap", K[X01], m, q, tung, chau);
         move("nhap", K[X01], M.CU, 400, tung, chau);
         for (const [m, q] of [[M.DT, 12e3], [M.KH, 9e3]]) move("nhap", K[X01], m, q, duc, chau);
-        for (const [m, q] of [[M.TN, 4e4], [M.TM, 4e4], [M.KE, 120]]) move("nhap", K[X02], m, q, mai, duy);
+        for (const [m, q] of [[M.TN, 4e4], [M.TM, 4e4], [M.KE, 30]]) move("nhap", K[X01], m, q, mai, chau);
         const sku = (c, n2, g, u, b) => db.prepare("INSERT INTO skus (code, name, product_group, unit, brand_id) VALUES (?, ?, ?, ?, ?)").run(c, n2, g, u, b).lastInsertRowid;
         const S = {
           RS6: sku("THEO-RS-06", "Th\u1EBBo ch\xE9p RS #6 (10cm)", "theo", "b\u1ED9", B.RS),
@@ -791,8 +796,8 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           d.setUTCDate(d.getUTCDate() + n2);
           return d.toISOString().slice(0, 10);
         };
-        const TEAM = { theo: T.THEO, truc: T.TRUC, phao: T.TAO_HINH }, WSOF = { theo: X01, truc: X01, phao: X02 };
-        const MGRG = { theo: tung, truc: duc, phao: mai }, WORKERG = { theo: an, truc: an, phao: trang }, KEEPER = { [X01]: chau, [X02]: duy };
+        const TEAM = { theo: T.THEO, truc: T.TRUC, phao: T.PHAO }, WSOF = { theo: X01, truc: X01, phao: X01 };
+        const MGRG = { theo: tung, truc: duc, phao: mai }, WORKERG = { theo: an, truc: an, phao: trang }, KEEPER = { [X01]: chau };
         let n = 0;
         const order = (s, ws, plan, start, due, status, qc, imported, opt = {}) => {
           const code = `LSX-${yymm}-${String(++n).padStart(4, "0")}`, g = GROUP[s];
@@ -830,7 +835,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           }
           if (status === "da_cap_vat_tu") return;
           const done = opt.done != null ? opt.done : qc;
-          const finTeam = g === "phao" ? T.LAP : TEAM[g];
+          const finTeam = TEAM[g];
           if (done > 0) db.prepare(`INSERT INTO production_reports (code, order_code, quantity, workshop_id, reported_by, accepted_by, status, order_id, stage_id, work_date, shift, qc_pass, qc_defect, qty_defect, created_at, accepted_at, team_id)
       VALUES (?, ?, ?, ?, ?, ?, 'da_nghiem_thu', ?, ?, ?, 'Ca 1', ?, ?, ?, ?, ?, ?)`).run(
             `BCSL-${yymm}-${String(n).padStart(4, "0")}`,
@@ -850,22 +855,22 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             finTeam
           );
           if (opt.waiting) db.prepare(`INSERT INTO production_reports (code, order_code, quantity, workshop_id, reported_by, status, order_id, stage_id, work_date, shift, created_at, team_id) VALUES (?, ?, ?, ?, ?, 'cho_nghiem_thu', ?, ?, ?, 'Ca 2', ?, ?)`).run(`BCSL-${yymm}-${String(n + 50).padStart(4, "0")}`, code, opt.waiting, ws, WORKER[ws], oid, finalStage(GROUP[s]), day(0), now, finTeam);
-          if (imported > 0) db.prepare(`INSERT INTO fg_receipts (code, order_id, warehouse_id, requested_qty, received_qty, status, requested_by, confirmed_by, created_at, confirmed_at) VALUES (?, ?, ?, ?, ?, 'da_nhap', ?, ?, ?, ?)`).run(`NTP-${yymm}-${String(n).padStart(4, "0")}`, oid, K[ws], imported, imported, MGR[ws], KEEPER[ws], now, now);
+          if (imported > 0) db.prepare(`INSERT INTO fg_receipts (code, order_id, warehouse_id, requested_qty, received_qty, status, requested_by, confirmed_by, created_at, confirmed_at) VALUES (?, ?, ?, ?, ?, 'da_nhap', ?, ?, ?, ?)`).run(`NTP-${yymm}-${String(n).padStart(4, "0")}`, oid, KTP, imported, imported, MGR[ws], duy, now, now);
           if (opt.settled) db.prepare(`INSERT INTO order_settlements (order_id, lines, explanation, status, submitted_by, approved_by, created_at, decided_at) VALUES (?, '[]', 'Kh\u1EDBp \u0111\u1ECBnh m\u1EE9c', 'da_duyet', ?, ?, ?, ?)`).run(oid, MGR[ws], hung, now, now);
         };
         order(S.RS6, X01, 24e3, -20, -2, "hoan_thanh", 24e3, 24e3, { settled: true });
         order(S.YG8, X01, 16e3, -14, 3, "cho_nhap_kho", 16e3, 13500);
-        order(S.TR18, X02, 1500, -10, 6, "dang_san_xuat", 1350, 1350);
-        order(S.PN08, X02, 7e3, -12, 2, "dang_san_xuat", 5100, 4600, { pr: 1 });
-        order(S.PD12, X02, 2500, -9, 5, "cho_qc", 1400, 0, { oem: true, done: 2500, waiting: 0 });
+        order(S.TR18, X01, 1500, -10, 6, "dang_san_xuat", 1350, 1350);
+        order(S.PN08, X01, 7e3, -12, 2, "dang_san_xuat", 5100, 4600, { pr: 1 });
+        order(S.PD12, X01, 2500, -9, 5, "cho_qc", 1400, 0, { oem: true, done: 2500, waiting: 0 });
         order(S.RS6, X01, 21e3, -8, 9, "dang_san_xuat", 13200, 7e3, { waiting: 1200 });
-        order(S.TR18, X02, 900, -6, 4, "cho_qc", 720, 0, { done: 900 });
-        order(S.PN08, X02, 5500, -15, -2, "dang_san_xuat", 3300, 0, { pr: 1 });
+        order(S.TR18, X01, 900, -6, 4, "cho_qc", 720, 0, { done: 900 });
+        order(S.PN08, X01, 5500, -15, -2, "dang_san_xuat", 3300, 0, { pr: 1 });
         order(S.YG8, X01, 11e3, 1, 12, "cho_vat_tu", 0, 0);
-        order(S.PD12, X02, 1800, 2, 14, "cho_duyet", 0, 0, { oem: true });
-        order(S.TR18, X02, 700, 3, 15, "nhap", 0, 0, { pr: 3 });
+        order(S.PD12, X01, 1800, 2, 14, "cho_duyet", 0, 0, { oem: true });
+        order(S.TR18, X01, 700, 3, 15, "nhap", 0, 0, { pr: 3 });
         order(S.RS6, X01, 9e3, -12, 1, "cho_quyet_toan", 9e3, 9e3);
-        order(S.PN08, X02, 4500, 0, 10, "da_cap_vat_tu", 0, 0);
+        order(S.PN08, X01, 4500, 0, 10, "da_cap_vat_tu", 0, 0);
         order(S.YG8, X01, 8500, -5, 7, "dang_san_xuat", 3900, 0, { waiting: 600 });
         const ords = db.prepare("SELECT * FROM production_orders").all();
         const byCode = (i) => ords[i - 1];
@@ -874,16 +879,31 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(`PC-${yymm}-${String(i).padStart(4, "0")}`, `${title} \u2013 ${o.code}`, o.workshop_id, by, to, o.id, stg, q, due, now, team2, co || null, o.sop_version);
         task(1, "c", "Bu\u1ED9c l\u01B0\u1EE1i", tung, an, byCode(6), stage("theo", "buoc_luoi"), T.THEO, 3e3, day(2));
         task(2, "c", "Ki\u1EC3m cu\u1ED1i & \u0111\xF3ng h\u1ED9p", tung, an, byCode(14), stage("theo", "kiem_cuoi"), T.THEO, 2e3, day(4));
-        task(3, "c", "S\u01A1n", mai, phuc, byCode(4), stage("phao", "son"), T.SON, 1500, day(1), `,${trang},`);
-        task(4, "c", "L\u1EAFp r\xE1p", mai, trang, byCode(4), stage("phao", "lap_rap"), T.LAP, 1500, day(3));
-        const sch = (o, d, sh, mc, w, q, team2, stg) => db.prepare("INSERT INTO schedules (order_id, work_date, shift, machine, worker_id, planned_qty, created_by, team_id, stage_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(byCode(o).id, day(d), sh, mc, w, q, byCode(o).manager_id, team2, stg);
+        task(3, "c", "S\u01A1n", mai, phuc, byCode(4), stage("phao", "son"), T.PHAO, 1500, day(1), `,${trang},`);
+        task(4, "c", "L\u1EAFp r\xE1p", mai, trang, byCode(4), stage("phao", "lap_rap"), T.PHAO, 1500, day(3));
+        const sch = (o, d, sh, mc2, w, q, team2, stg) => db.prepare("INSERT INTO schedules (order_id, work_date, shift, machine, worker_id, planned_qty, created_by, team_id, stage_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(byCode(o).id, day(d), sh, mc2, w, q, byCode(o).manager_id, team2, stg);
         sch(6, 0, "Ca 1", "M\xE1y bu\u1ED9c FSP-07", an, 1500, T.THEO, stage("theo", "buoc_luoi"));
         sch(14, 0, "Ca 1", "M\xE1y bu\u1ED9c FSP-08", an, 1e3, T.THEO, stage("theo", "kiem_cuoi"));
         sch(6, 1, "Ca 1", "M\xE1y bu\u1ED9c FSP-07", an, 1500, T.THEO, stage("theo", "buoc_luoi"));
         sch(3, 0, "Ca 1", "M\xE1y c\u1EAFt d\xE2y CD-02", null, 300, T.TRUC, stage("truc", "cat_day"));
-        sch(4, 0, "Ca 2", "M\xE1y s\u01A1n MS-01", phuc, 800, T.SON, stage("phao", "son"));
-        sch(8, 0, "Ca 2", "M\xE1y s\u01A1n MS-01", null, 700, T.SON, stage("phao", "son"));
-        sch(4, 1, "Ca 1", null, trang, 800, T.LAP, stage("phao", "lap_rap"));
+        sch(4, 0, "Ca 2", "M\xE1y s\u01A1n MS-01", phuc, 800, T.PHAO, stage("phao", "son"));
+        sch(8, 0, "Ca 2", "M\xE1y s\u01A1n MS-01", null, 700, T.PHAO, stage("phao", "son"));
+        sch(4, 1, "Ca 1", null, trang, 1200, T.PHAO, stage("phao", "lap_rap"));
+        const mc = (c, n2, t) => db.prepare("INSERT INTO machines (code, name, team_id) VALUES (?, ?, ?)").run(c, n2, t);
+        mc("FSP-07", "M\xE1y bu\u1ED9c FSP-07", T.THEO);
+        mc("FSP-08", "M\xE1y bu\u1ED9c FSP-08", T.THEO);
+        mc("CD-02", "M\xE1y c\u1EAFt d\xE2y CD-02", T.TRUC);
+        mc("KH-01", "Khu\xF4n t\u1EA1o h\xECnh KH-01", T.PHAO);
+        mc("MS-01", "M\xE1y s\u01A1n MS-01", T.PHAO);
+        mc("CC-01", "B\xE0n c\xE2n ch\u1EC9nh CC-01", T.PHAO);
+        const norm = (t, g, c, q) => db.prepare("INSERT INTO stage_norms (team_id, stage_id, qty_per_shift) VALUES (?, ?, ?)").run(t, stage(g, c), q);
+        norm(T.THEO, "theo", "buoc_luoi", 1500);
+        norm(T.THEO, "theo", "kiem_cuoi", 2e3);
+        norm(T.TRUC, "truc", "cat_day", 400);
+        norm(T.PHAO, "phao", "tao_hinh", 1200);
+        norm(T.PHAO, "phao", "son", 900);
+        norm(T.PHAO, "phao", "lap_rap", 1e3);
+        norm(T.PHAO, "phao", "kiem_cuoi", 1500);
         const W = require_wip_core();
         const sysUser = { id: lan };
         const midReport = (i, o, g, stg, who, team2, qty, pass, fail, ago) => {
@@ -895,16 +915,16 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           return db.prepare(`SELECT * FROM wip_lots WHERE source_report_id = ? AND qc_status = 'dat'`).get(rid);
         };
         const o4 = byCode(4), o8 = byCode(8), o6 = byCode(6);
-        const l1 = midReport(1, o4, "phao", "tao_hinh", hoa, T.TAO_HINH, 2600, 2550, 50, 3);
-        const l2 = midReport(2, o8, "phao", "mai", hoa, T.TAO_HINH, 900, 900, 0, 10);
-        midReport(3, o4, "phao", "son", phuc, T.SON, 1200, 1150, 0, 1);
+        const l1 = midReport(1, o4, "phao", "tao_hinh", hoa, T.PHAO, 2600, 2550, 50, 3);
+        const l2 = midReport(2, o8, "phao", "mai", hoa, T.PHAO, 900, 900, 0, 10);
+        midReport(3, o4, "phao", "son", phuc, T.PHAO, 1200, 1150, 0, 1);
         midReport(4, o6, "theo", "buoc_luoi", an, T.THEO, 3200, 3200, 0, 1);
         W.setQty(db, l1, l1.qty - 1500);
         W.event(db, l1.id, "ban_giao", -1500, { ref: `BG-${yymm}-0001`, user: { id: hoa } });
-        db.prepare(`INSERT INTO wip_transfers (code, lot_id, to_stage_id, to_team_id, location, sent_qty, sender_id, receiver_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(`BG-${yymm}-0001`, l1.id, stage("phao", "son"), T.SON, "K\u1EC7 ch\u1EDD s\u01A1n A2", 1500, hoa, phuc, new Date(Date.now() - 30 * 36e5).toISOString());
+        db.prepare(`INSERT INTO wip_transfers (code, lot_id, to_stage_id, to_team_id, location, sent_qty, sender_id, receiver_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(`BG-${yymm}-0001`, l1.id, stage("phao", "son"), null, "K\u1EC7 ch\u1EDD s\u01A1n A2", 1500, hoa, phuc, new Date(Date.now() - 30 * 36e5).toISOString());
         W.setQty(db, l2, l2.qty - 120);
         W.event(db, l2.id, "tach_lo", -120, { reason: "Nghi ng\u1EDD cong th\xE2n", user: { id: lan } });
-        W.newLot(db, { order_id: o8.id, stage_id: l2.stage_id, workshop_id: o8.workshop_id, team_id: T.TAO_HINH, holder_id: hoa, location: "Khu QC", qty: 120, qc_status: "tam_giu", parent_lot_id: l2.id }, { id: lan }, { ref: l2.code, reason: "Nghi ng\u1EDD cong th\xE2n" });
+        W.newLot(db, { order_id: o8.id, stage_id: l2.stage_id, workshop_id: o8.workshop_id, team_id: T.PHAO, holder_id: hoa, location: "Khu QC", qty: 120, qc_status: "tam_giu", parent_lot_id: l2.id }, { id: lan }, { ref: l2.code, reason: "Nghi ng\u1EDD cong th\xE2n" });
       }
       module.exports = { seed };
     }
@@ -969,7 +989,9 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           workshopId: current.workshop_id,
           // null = toàn bộ phạm vi được cấp
           teamId: current.team_id || null,
-          // V2.3: giới hạn thêm theo tổ (tổ trưởng)
+          // giới hạn theo nhóm sản xuất / tổ (V2.3–V2.4)
+          warehouseId: current.warehouse_id || null,
+          // thủ kho phụ trách một kho cụ thể (V2.4 mục 4)
           approvalLimit: current.approval_limit || 0
         };
       }
@@ -1272,13 +1294,16 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
       var CODE_RE = /^[A-Za-z0-9._-]{1,30}$/;
       var CATALOGS = {
         departments: { label: "B\u1ED9 ph\u1EADn", table: "departments", fields: { code: "code", name: "text" } },
-        workshops: { label: "X\u01B0\u1EDFng s\u1EA3n xu\u1EA5t", table: "workshops", fields: { code: "code", name: "text", department_id: "ref:departments", manager_id: "ref:users", warehouse_id: "ref:warehouses" }, scopeCol: "id" },
-        warehouses: { label: "Kho", table: "warehouses", fields: { code: "code", name: "text", workshop_id: "ref:workshops" }, scopeCol: "workshop_id" },
+        workshops: { label: "\u0110\u1ECBa \u0111i\u1EC3m s\u1EA3n xu\u1EA5t", table: "workshops", fields: { code: "code", name: "text", department_id: "ref:departments", manager_id: "ref:users", warehouse_id: "ref:warehouses" }, scopeCol: "id" },
+        // V2.4: kho quản lý theo chức năng, vị trí, chủ sở hữu, người chịu trách nhiệm (không gắn với nhóm sản xuất)
+        warehouses: { label: "Kho", table: "warehouses", fields: { code: "code", name: "text", function: "enum:vat_tu|thanh_pham|ban_thanh_pham|kinh_doanh|oem", location: "opt", owner: "opt", keeper_id: "ref:users", workshop_id: "ref:workshops" }, scopeCol: "workshop_id" },
         materials: { label: "V\u1EADt t\u01B0", table: "materials", fields: { code: "code", name: "text", unit: "text", group_name: "opt", min_stock: "num", unit_price: "money" } },
         brands: { label: "Th\u01B0\u01A1ng hi\u1EC7u", table: "brands", fields: { code: "code", name: "text" } },
         customers: { label: "Kh\xE1ch h\xE0ng", table: "customers", fields: { code: "code", name: "text", is_oem: "bool", brand_id: "ref:brands" } },
         // V2.3 mục 4: tổ thuộc xưởng, có mã riêng, người phụ trách và phạm vi công việc; không cố định số tổ trong mã nguồn
-        teams: { label: "T\u1ED5 s\u1EA3n xu\u1EA5t", table: "teams", fields: { code: "code", name: "text", workshop_id: "need:workshops", leader_id: "ref:users", scope_note: "opt" }, scopeCol: "workshop_id" }
+        // V2.4: nhóm sản xuất (cấp 1, gắn quy trình kỹ thuật) và tổ trực thuộc nhóm (có "Thuộc nhóm")
+        teams: { label: "Nh\xF3m / t\u1ED5 s\u1EA3n xu\u1EA5t", table: "teams", fields: { code: "code", name: "text", product_group: "opt", parent_id: "ref:teams", leader_id: "ref:users", scope_note: "opt", workshop_id: "need:workshops" }, scopeCol: "workshop_id" },
+        machines: { label: "M\xE1y m\xF3c", table: "machines", fields: { code: "code", name: "text", team_id: "ref:teams", note: "opt" } }
       };
       var Bad = class extends Error {
         constructor(status, msg, code) {
@@ -1308,7 +1333,10 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             if (kind === "money" && v != null) v = Math.round(v);
             if (kind === "num" && v == null) v = 0;
           } else if (kind === "bool") v = v ? 1 : 0;
-          else if (kind.startsWith("ref:")) v = v === "" || v == null ? null : Number(v);
+          else if (kind.startsWith("enum:")) {
+            v = String(v || "").trim();
+            if (!kind.slice(5).split("|").includes(v)) throw new Bad(400, `Tr\u01B0\u1EDDng ${f} kh\xF4ng h\u1EE3p l\u1EC7.`, "BAD_FIELD");
+          } else if (kind.startsWith("ref:")) v = v === "" || v == null ? null : Number(v);
           if ((kind.startsWith("ref:") || kind.startsWith("need:")) && v != null || kind.startsWith("need:")) {
             v = Number(v);
             const t = kind.split(":")[1];
@@ -1319,6 +1347,26 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
         return out;
       }
       module.exports = function catalogRoutes(app, db, { need }) {
+        function prepTeams(body, old) {
+          const b = { ...body };
+          const parentId = "parent_id" in b ? Number(b.parent_id) || null : old ? old.parent_id : null;
+          const parent = parentId ? db.prepare("SELECT * FROM teams WHERE id = ?").get(parentId) : null;
+          if (parentId && (!parent || parent.parent_id)) throw new Bad(400, "T\u1ED5 ch\u1EC9 \u0111\u01B0\u1EE3c tr\u1EF1c thu\u1ED9c m\u1ED9t nh\xF3m s\u1EA3n xu\u1EA5t (kh\xF4ng l\u1ED3ng nhi\u1EC1u c\u1EA5p).", "BAD_PARENT");
+          if (old && parentId === old.id) throw new Bad(400, "Kh\xF4ng ch\u1ECDn ch\xEDnh nh\xF3m n\xE0y l\xE0m nh\xF3m cha.", "BAD_PARENT");
+          if (!b.workshop_id && !old) {
+            const ws = db.prepare("SELECT id FROM workshops WHERE active = 1").all();
+            b.workshop_id = parent ? parent.workshop_id : ws.length === 1 ? ws[0].id : b.workshop_id;
+          }
+          if (parent) {
+            b.product_group = parent.product_group;
+            b.workshop_id = parent.workshop_id;
+          }
+          const pg = "product_group" in b ? String(b.product_group || "").trim() : null;
+          if (pg && !db.prepare("SELECT 1 FROM stages WHERE product_group = ?").get(pg)) throw new Bad(400, `Quy tr\xECnh "${pg}" ch\u01B0a c\xF3 c\xF4ng \u0111o\u1EA1n \u0111\u01B0\u1EE3c khai b\xE1o.`, "NO_PROCESS");
+          if (!old && !parent && !pg) throw new Bad(400, "Nh\xF3m s\u1EA3n xu\u1EA5t ph\u1EA3i ch\u1ECDn quy tr\xECnh k\u1EF9 thu\u1EADt (th\u1EBBo / tr\u1EE5c / phao \u2026).", "NO_PROCESS");
+          return b;
+        }
+        const prep = (name, body, old) => name === "teams" ? prepTeams(body, old) : body;
         app.get("/api/catalog", need("view"), (req, res) => {
           res.json(Object.entries(CATALOGS).map(([key, c]) => ({ key, label: c.label, fields: Object.keys(c.fields).filter((f) => req.ctx.sensitive || c.fields[f] !== "money") })));
         });
@@ -1338,7 +1386,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           const def = CATALOGS[req.params.name];
           if (!def) return res.status(404).json({ error: "Kh\xF4ng c\xF3 danh m\u1EE5c n\xE0y." });
           try {
-            const v = clean(def, req.body || {}, false, db);
+            const v = clean(def, prep(req.params.name, req.body || {}, null), false, db);
             if (def.scopeCol && req.ctx.workshopId && v[def.scopeCol] && v[def.scopeCol] !== req.ctx.workshopId) throw new Bad(403, "Ngo\xE0i ph\u1EA1m vi x\u01B0\u1EDFng \u0111\u01B0\u1EE3c c\u1EA5p.", "OUT_OF_SCOPE");
             if ("unit_price" in v && !req.ctx.sensitive) delete v.unit_price;
             const cols = Object.keys(v);
@@ -1358,7 +1406,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           const old = db.prepare(`SELECT * FROM ${def.table} WHERE id = ?`).get(req.params.id);
           if (!old) return res.status(404).json({ error: "Kh\xF4ng t\xECm th\u1EA5y b\u1EA3n ghi." });
           try {
-            const v = clean(def, req.body || {}, true, db);
+            const v = clean(def, prep(req.params.name, req.body || {}, old), true, db);
             if ("unit_price" in v && !req.ctx.sensitive) delete v.unit_price;
             if ("active" in (req.body || {})) v.active = req.body.active ? 1 : 0;
             const cols = Object.keys(v);
@@ -1505,6 +1553,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
       module.exports = function stockRoutes(app, db, { need, idempotent, hooks = { afterMove() {
       } } }) {
         function scopedWarehouseIds(ctx) {
+          if (ctx.warehouseId) return [ctx.warehouseId];
           const rows = ctx.workshopId ? db.prepare("SELECT id FROM warehouses WHERE active = 1 AND workshop_id = ?").all(ctx.workshopId) : db.prepare("SELECT id FROM warehouses WHERE active = 1").all();
           return rows.map((r) => r.id);
         }
@@ -1748,8 +1797,8 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             p.push(ctx.workshopId);
           }
           if (ctx.teamId) {
-            w.push(`${a}.team_id = ?`);
-            p.push(ctx.teamId);
+            w.push(`${a}.team_id IN (?, COALESCE((SELECT parent_id FROM teams WHERE id = ?), -1))`);
+            p.push(ctx.teamId, ctx.teamId);
           }
           if (ctx.ownOnly) {
             const u = ctx.user.id;
@@ -1771,16 +1820,39 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
         }
         function myTeams(userId) {
           const d = C.today();
-          return db.prepare(`SELECT id FROM teams WHERE leader_id = ? AND active = 1 UNION SELECT team_id FROM team_members WHERE user_id = ?
+          const ids = db.prepare(`SELECT id FROM teams WHERE leader_id = ? AND active = 1 UNION SELECT team_id FROM team_members WHERE user_id = ?
       AND (valid_from IS NULL OR valid_from <= ?) AND (valid_to IS NULL OR valid_to >= ?)`).all(userId, userId, d, d).map((r) => r.id);
+          const parents = ids.length ? db.prepare(`SELECT DISTINCT parent_id FROM teams WHERE parent_id IS NOT NULL AND id IN (${ids.join(",")})`).all().map((r) => r.parent_id) : [];
+          return [.../* @__PURE__ */ new Set([...ids, ...parents])];
+        }
+        const groupOf = (t) => t && t.parent_id ? db.prepare("SELECT * FROM teams WHERE id = ?").get(t.parent_id) : t;
+        const activeSites = () => db.prepare("SELECT id, code, name FROM workshops WHERE active = 1 ORDER BY code").all();
+        function resolveGroup(ctx, teamId, sku, workshopId) {
+          let t = teamId ? checkTeam(ctx, teamId, workshopId) : ctx.teamId ? checkTeam(ctx, ctx.teamId, workshopId) : null;
+          if (!t) {
+            const cands = db.prepare(`SELECT * FROM teams WHERE active = 1 AND parent_id IS NULL AND product_group = ? ${workshopId ? "AND workshop_id = " + Number(workshopId) : ""}`).all(sku.product_group);
+            if (cands.length === 1) t = cands[0];
+            else if (cands.length > 1) throw new Denied(400, "GROUP_REQUIRED", "Ch\u1ECDn nh\xF3m s\u1EA3n xu\u1EA5t cho SKU n\xE0y.");
+            else return null;
+          }
+          const g = groupOf(t);
+          if (g.product_group && g.product_group !== sku.product_group) throw new Denied(400, "SKU_GROUP_MISMATCH", `SKU ${sku.code} kh\xF4ng thu\u1ED9c quy tr\xECnh c\u1EE7a ${g.name}.`);
+          if (!db.prepare("SELECT 1 FROM stages WHERE product_group = ?").get(sku.product_group)) throw new Denied(400, "NO_PROCESS", `SKU ${sku.code} ch\u01B0a c\xF3 quy tr\xECnh k\u1EF9 thu\u1EADt (c\xF4ng \u0111o\u1EA1n) \u0111\u01B0\u1EE3c khai b\xE1o.`);
+          return t;
         }
         function checkTeam(ctx, teamId, workshopId) {
           if (!teamId) return null;
           const t = db.prepare("SELECT * FROM teams WHERE id = ? AND active = 1").get(teamId);
           if (!t) throw new Denied(400, "BAD_TEAM", "T\u1ED5 s\u1EA3n xu\u1EA5t kh\xF4ng t\u1ED3n t\u1EA1i ho\u1EB7c \u0111\xE3 ng\u1EEBng.");
           if (workshopId && t.workshop_id !== Number(workshopId)) throw new Denied(400, "TEAM_NOT_IN_WORKSHOP", `T\u1ED5 ${t.code} kh\xF4ng thu\u1ED9c x\u01B0\u1EDFng \u0111\xE3 ch\u1ECDn.`);
-          if (ctx.teamId && t.id !== ctx.teamId) throw new Denied(403, "OUT_OF_SCOPE", "T\u1ED5 ngo\xE0i ph\u1EA1m vi \u0111\u01B0\u1EE3c c\u1EA5p.");
+          if (ctx.teamId && t.id !== ctx.teamId && t.parent_id !== ctx.teamId) throw new Denied(403, "OUT_OF_SCOPE", "Nh\xF3m/t\u1ED5 ngo\xE0i ph\u1EA1m vi \u0111\u01B0\u1EE3c c\u1EA5p.");
           if (ctx.workshopId && t.workshop_id !== ctx.workshopId) throw new Denied(403, "OUT_OF_SCOPE", "T\u1ED5 ngo\xE0i ph\u1EA1m vi x\u01B0\u1EDFng \u0111\u01B0\u1EE3c c\u1EA5p.");
+          return t;
+        }
+        function teamInOrder(ctx, teamId, o) {
+          if (!teamId) return null;
+          const t = checkTeam(ctx.teamId ? { ...ctx, teamId: null } : ctx, teamId, o.workshop_id);
+          if (o.team_id && t.id !== o.team_id && t.parent_id !== o.team_id) throw new Denied(400, "TEAM_NOT_IN_GROUP", `${t.name} kh\xF4ng thu\u1ED9c nh\xF3m s\u1EA3n xu\u1EA5t c\u1EE7a l\u1EC7nh ${o.code}.`);
           return t;
         }
         const decorate = (o, m) => {
@@ -1799,8 +1871,14 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             customers: db.prepare("SELECT id, code, name FROM customers WHERE active = 1 AND is_oem = 1 ORDER BY name").all(),
             managers: db.prepare(`SELECT DISTINCT u.id, u.full_name FROM users u JOIN user_roles r ON r.user_id = u.id WHERE u.active = 1 AND r.role IN ('quan_ly_xuong','truong_phong','giam_doc') ORDER BY u.full_name`).all(),
             workshops: db.prepare(`SELECT id, code, name FROM workshops WHERE active = 1 ${req.ctx.workshopId ? "AND id = " + Number(req.ctx.workshopId) : ""} ORDER BY code`).all(),
-            teams: db.prepare(`SELECT t.id, t.code, t.name, t.workshop_id, w.code AS workshop_code, t.leader_id FROM teams t JOIN workshops w ON w.id = t.workshop_id WHERE t.active = 1
-        ${req.ctx.workshopId ? "AND t.workshop_id = " + Number(req.ctx.workshopId) : ""} ${req.ctx.teamId ? "AND t.id = " + Number(req.ctx.teamId) : ""} ORDER BY t.code`).all(),
+            singleSite: activeSites().length <= 1,
+            // một địa điểm: ẩn trường Xưởng trên giao diện (V2.4 mục 3)
+            teams: db.prepare(`SELECT t.id, t.code, t.name, t.workshop_id, w.code AS workshop_code, t.leader_id, u.full_name AS leader_name, t.parent_id, COALESCE(t.product_group, p.product_group) AS product_group
+        FROM teams t JOIN workshops w ON w.id = t.workshop_id LEFT JOIN teams p ON p.id = t.parent_id LEFT JOIN users u ON u.id = t.leader_id WHERE t.active = 1
+        ${req.ctx.workshopId ? "AND t.workshop_id = " + Number(req.ctx.workshopId) : ""} ${req.ctx.teamId ? `AND (t.id = ${Number(req.ctx.teamId)} OR t.parent_id = ${Number(req.ctx.teamId)})` : ""} ORDER BY COALESCE(p.code, t.code), t.parent_id IS NOT NULL, t.code`).all(),
+            machines: db.prepare("SELECT id, code, name, team_id FROM machines WHERE active = 1 ORDER BY code").all(),
+            norms: db.prepare("SELECT team_id, stage_id, qty_per_shift FROM stage_norms").all(),
+            purposes: ["\u0110\u01A1n h\xE0ng", "OEM", "D\u1EF1 b\xE1o", "T\u1ED3n an to\xE0n", "H\xE0ng m\u1EABu", "Thay th\u1EBF / b\u1EA3o h\xE0nh"],
             warehouses: db.prepare("SELECT id, code, name, workshop_id FROM warehouses WHERE active = 1 ORDER BY code").all(),
             wipQc: W.QC_LABEL,
             myTeams: myTeams(req.ctx.user.id)
@@ -1942,7 +2020,9 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
         function createOrder(ctx, b, ip) {
           const sku = db.prepare("SELECT * FROM skus WHERE id = ? AND active = 1").get(b.sku_id);
           if (!sku) throw new Denied(400, "BAD_SKU", "SKU kh\xF4ng t\u1ED3n t\u1EA1i ho\u1EB7c \u0111\xE3 ng\u1EEBng.");
-          const ws = Number(b.workshop_id) || ctx.workshopId;
+          const preTeam = Number(b.team_id) ? db.prepare("SELECT * FROM teams WHERE id = ?").get(Number(b.team_id)) : null;
+          const sites = activeSites();
+          const ws = Number(b.workshop_id) || preTeam && preTeam.workshop_id || ctx.workshopId || (sites.length === 1 ? sites[0].id : null);
           if (!ws || ctx.workshopId && ws !== ctx.workshopId) throw new Denied(403, "OUT_OF_SCOPE", "X\u01B0\u1EDFng ngo\xE0i ph\u1EA1m vi \u0111\u01B0\u1EE3c c\u1EA5p.");
           const plan = Number(b.plan_qty);
           if (!(plan > 0)) throw new Denied(400, "BAD_QTY", "S\u1ED1 l\u01B0\u1EE3ng k\u1EBF ho\u1EA1ch ph\u1EA3i l\u1EDBn h\u01A1n 0.");
@@ -1952,7 +2032,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           const type = b.order_type === "oem" ? "oem" : "noi_bo";
           if (type === "oem" && !b.customer_id) throw new Denied(400, "NO_CUSTOMER", "L\u1EC7nh OEM ph\u1EA3i g\u1EAFn kh\xE1ch h\xE0ng OEM.");
           if (type === "noi_bo" && sku.no_restock) throw new Denied(409, "NO_RESTOCK", `SKU ${sku.code} thu\u1ED9c ch\xEDnh s\xE1ch x\u1EA3 t\u1ED3n kh\xF4ng nh\u1EADp l\u1EA1i, kh\xF4ng l\u1EADp l\u1EC7nh s\u1EA3n xu\u1EA5t b\u1ED5 sung.`);
-          const team = checkTeam(ctx, Number(b.team_id) || ctx.teamId, ws);
+          const team = resolveGroup(ctx, Number(b.team_id) || null, sku, ws);
           const code = nextCode(db, "production_orders", "LSX");
           const r = db.prepare(`INSERT INTO production_orders (code, sku_id, workshop_id, team_id, brand_id, order_type, customer_id, contract_code, bom_id, sop_version, machine_params, plan_line_id, plan_qty, start_date, due_date, priority, manager_id, status, note, created_by, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'nhap', ?, ?, ?)`).run(
@@ -2153,38 +2233,67 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             w.push("l.team_id = ?");
             prm.push(Number(req.query.team));
           }
-          const lines = db.prepare(`SELECT l.*, k.code AS sku_code, k.name AS sku_name, k.unit, k.no_restock, w.code AS workshop_code, tm.name AS team_name, o.code AS order_code FROM plan_lines l JOIN skus k ON k.id = l.sku_id
+          const lines = db.prepare(`SELECT l.*, k.code AS sku_code, k.name AS sku_name, k.unit, k.no_restock, b.name AS brand_name, w.code AS workshop_code, tm.name AS team_name, mg.full_name AS manager_name, o.code AS order_code
+      FROM plan_lines l JOIN skus k ON k.id = l.sku_id LEFT JOIN brands b ON b.id = k.brand_id LEFT JOIN users mg ON mg.id = l.manager_id
       JOIN workshops w ON w.id = l.workshop_id LEFT JOIN teams tm ON tm.id = l.team_id LEFT JOIN production_orders o ON o.id = l.order_id WHERE ${w.length ? w.join(" AND ") : "1=1"} ORDER BY l.id`).all(...prm);
           const scoped = !!(req.ctx.workshopId || req.query.team);
           res.json(plans.map((p) => ({ ...p, lines: lines.filter((l) => l.plan_id === p.id) })).filter((p) => p.lines.length || !scoped));
         });
-        function availability(skuId) {
+        function availability(skuId, dueDate) {
           const fg = db.prepare(`SELECT COALESCE(SUM(f.received_qty), 0) v FROM fg_receipts f JOIN production_orders o ON o.id = f.order_id WHERE o.sku_id = ? AND f.status IN ('da_nhap','nhap_thieu','nhap_mot_phan') AND o.order_type = 'noi_bo'`).get(skuId).v;
-          const open = db.prepare(`SELECT * FROM production_orders WHERE sku_id = ? AND status NOT IN ('hoan_thanh','da_dong','huy')`).all(skuId);
+          const open = db.prepare(`SELECT * FROM production_orders WHERE sku_id = ? AND order_type = 'noi_bo' AND plan_line_id IS NULL AND status NOT IN ('hoan_thanh','da_dong','huy')`).all(skuId).filter((o) => !dueDate || !o.due_date || o.due_date <= dueDate);
           const mm = C.metricsMap(db, open.map((o) => o.id));
-          const wip = open.reduce((a, o) => a + Math.max(0, o.plan_qty - mm[o.id].qc_pass), 0);
+          let wip = 0;
+          for (const o of open) {
+            const d = C.derive(o, mm[o.id]);
+            if (!d.risk) {
+              wip += d.missing_qc;
+              continue;
+            }
+            if (d.risk === "qua_han") continue;
+            const elapsed = Math.max(1, C.days(o.start_date || o.created_at.slice(0, 10), C.today()) + 1);
+            wip += Math.min(d.missing_qc, Math.floor(mm[o.id].qc_pass / elapsed * (Math.max(0, d.days_left) + 1)));
+          }
           return { available: fg, wip };
         }
+        app.get("/api/production/plans/preview", need("view"), (req, res) => {
+          const sku = db.prepare("SELECT k.*, b.name AS brand_name FROM skus k LEFT JOIN brands b ON b.id = k.brand_id WHERE k.id = ?").get(Number(req.query.sku_id));
+          if (!sku) return res.status(400).json({ error: "SKU kh\xF4ng h\u1EE3p l\u1EC7." });
+          const av = availability(sku.id, req.query.due_date || null), demand = Number(req.query.demand) || 0;
+          res.json({ brand_name: sku.brand_name, unit: sku.unit, no_restock: !!sku.no_restock, available: av.available, wip: av.wip, need: Math.max(0, demand - av.available - av.wip) });
+        });
         app.post("/api/production/plans", need("submit"), idempotent((req) => {
           const b = req.body || {}, lines = Array.isArray(b.lines) ? b.lines : [];
-          if (!/^\d{4}-\d{2}$/.test(b.period || "")) throw new Denied(400, "BAD_PERIOD", "K\u1EF3 k\u1EBF ho\u1EA1ch d\u1EA1ng YYYY-MM.");
+          if (!/^\d{4}-\d{2}$/.test(b.period || "")) throw new Denied(400, "BAD_PERIOD", "K\u1EF3 k\u1EBF ho\u1EA1ch d\u1EA1ng th\xE1ng/n\u0103m.");
           if (!lines.length) throw new Denied(400, "NO_LINES", "K\u1EBF ho\u1EA1ch ph\u1EA3i c\xF3 \xEDt nh\u1EA5t m\u1ED9t d\xF2ng.");
           const code = nextCode(db, "production_plans", "KH");
           const pid = db.prepare(`INSERT INTO production_plans (code, period, note, created_by, created_at) VALUES (?, ?, ?, ?, ?)`).run(code, b.period, b.note || null, req.ctx.user.id, C.nowIso()).lastInsertRowid;
-          for (const l of lines) {
+          lines.forEach((l, i) => {
+            const at = lines.length > 1 ? `D\xF2ng ${i + 1}: ` : "";
             const sku = db.prepare("SELECT * FROM skus WHERE id = ?").get(l.sku_id);
-            if (!sku) throw new Denied(400, "BAD_SKU", "SKU kh\xF4ng h\u1EE3p l\u1EC7.");
-            if (!sku.active) throw new Denied(400, "SKU_STOPPED", `SKU ${sku.code} \u0111\xE3 ng\u1EEBng, kh\xF4ng \u0111\u1EC1 xu\u1EA5t s\u1EA3n xu\u1EA5t.`);
-            if (sku.no_restock && (l.source || "\u0110\u01A1n h\xE0ng") !== "OEM") throw new Denied(409, "NO_RESTOCK", `SKU ${sku.code} \u0111ang x\u1EA3 t\u1ED3n, kh\xF4ng nh\u1EADp l\u1EA1i: kh\xF4ng \u0111\u1EC1 xu\u1EA5t s\u1EA3n xu\u1EA5t b\u1ED5 sung.`);
-            const ws = Number(l.workshop_id) || req.ctx.workshopId;
-            if (!ws || req.ctx.workshopId && ws !== req.ctx.workshopId) throw new Denied(403, "OUT_OF_SCOPE", "X\u01B0\u1EDFng ngo\xE0i ph\u1EA1m vi.");
-            const team = checkTeam(req.ctx, Number(l.team_id) || req.ctx.teamId, ws);
-            if (l.start_date && !isDate(l.start_date)) throw new Denied(400, "BAD_DATE", "Ng\xE0y b\u1EAFt \u0111\u1EA7u kh\xF4ng h\u1EE3p l\u1EC7.");
+            if (!sku) throw new Denied(400, "BAD_SKU", at + "SKU kh\xF4ng h\u1EE3p l\u1EC7.");
+            if (!sku.active) throw new Denied(400, "SKU_STOPPED", `${at}SKU ${sku.code} \u0111\xE3 ng\u1EEBng, kh\xF4ng \u0111\u1EC1 xu\u1EA5t s\u1EA3n xu\u1EA5t.`);
+            if (sku.no_restock && (l.source || "\u0110\u01A1n h\xE0ng") !== "OEM") throw new Denied(409, "NO_RESTOCK", `${at}SKU ${sku.code} \u0111ang x\u1EA3 t\u1ED3n, kh\xF4ng nh\u1EADp l\u1EA1i: kh\xF4ng \u0111\u1EC1 xu\u1EA5t s\u1EA3n xu\u1EA5t b\u1ED5 sung.`);
+            const preTeam = Number(l.team_id) ? db.prepare("SELECT * FROM teams WHERE id = ?").get(Number(l.team_id)) : null;
+            const sites = activeSites();
+            const ws = Number(l.workshop_id) || preTeam && preTeam.workshop_id || req.ctx.workshopId || (sites.length === 1 ? sites[0].id : null);
+            if (!ws || req.ctx.workshopId && ws !== req.ctx.workshopId) throw new Denied(403, "OUT_OF_SCOPE", at + "Ngo\xE0i ph\u1EA1m vi \u0111\u01B0\u1EE3c c\u1EA5p.");
+            let team;
+            try {
+              team = resolveGroup(req.ctx, Number(l.team_id) || null, sku, ws);
+            } catch (e) {
+              e.message = at + e.message;
+              throw e;
+            }
+            for (const f of ["start_date", "due_date"]) if (l[f] && !isDate(l[f])) throw new Denied(400, "BAD_DATE", at + "Ng\xE0y kh\xF4ng h\u1EE3p l\u1EC7.");
+            if (l.start_date && l.due_date && l.due_date < l.start_date) throw new Denied(400, "BAD_DATE", at + "H\u1EA1n ho\xE0n th\xE0nh ph\u1EA3i sau ng\xE0y b\u1EAFt \u0111\u1EA7u.");
+            const mgr = Number(l.manager_id) || team && team.leader_id || null;
+            if (mgr && !db.prepare("SELECT 1 FROM users WHERE id = ? AND active = 1").get(mgr)) throw new Denied(400, "BAD_USER", at + "Ng\u01B0\u1EDDi qu\u1EA3n l\xFD kh\xF4ng h\u1EE3p l\u1EC7.");
             const demand = Number(l.demand_qty);
-            if (!(demand > 0)) throw new Denied(400, "BAD_QTY", "Nhu c\u1EA7u ph\u1EA3i l\u1EDBn h\u01A1n 0.");
-            const av = availability(sku.id);
-            db.prepare(`INSERT INTO plan_lines (plan_id, sku_id, workshop_id, team_id, demand_qty, available_qty, wip_qty, need_qty, due_date, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(pid, sku.id, ws, team ? team.id : null, demand, av.available, av.wip, Math.max(0, demand - av.available - av.wip), l.due_date || null, l.source || "\u0110\u01A1n h\xE0ng");
-          }
+            if (!(demand > 0)) throw new Denied(400, "BAD_QTY", at + "Nhu c\u1EA7u ph\u1EA3i l\u1EDBn h\u01A1n 0.");
+            const av = availability(sku.id, l.due_date || null);
+            db.prepare(`INSERT INTO plan_lines (plan_id, sku_id, workshop_id, team_id, demand_qty, available_qty, wip_qty, need_qty, due_date, source, manager_id, start_date, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(pid, sku.id, ws, team ? team.id : null, demand, av.available, av.wip, Math.max(0, demand - av.available - av.wip), l.due_date || null, l.source || "\u0110\u01A1n h\xE0ng", mgr, l.start_date || null, l.note || null);
+          });
           audit(db, { user: req.ctx.user, action: "tao_chung_tu", objectType: "production_plan", objectCode: code, changes: { ky: b.period, so_dong: lines.length }, ip: req.ip });
           return { ok: true, code, id: pid };
         }));
@@ -2218,7 +2327,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           for (const l of db.prepare("SELECT * FROM plan_lines WHERE plan_id = ? AND order_id IS NULL AND need_qty > 0").all(p.id)) {
             if (ctx.workshopId && l.workshop_id !== ctx.workshopId) continue;
             try {
-              const r = createOrder(ctx, { sku_id: l.sku_id, workshop_id: l.workshop_id, team_id: l.team_id, plan_qty: l.need_qty, due_date: l.due_date, plan_line_id: l.id }, req.ip);
+              const r = createOrder(ctx, { sku_id: l.sku_id, workshop_id: l.workshop_id, team_id: l.team_id, plan_qty: l.need_qty, start_date: l.start_date, due_date: l.due_date, manager_id: l.manager_id, note: l.note, plan_line_id: l.id }, req.ip);
               db.prepare("UPDATE plan_lines SET order_id = ? WHERE id = ?").run(r.id, l.id);
               made.push(r.code);
             } catch (e) {
@@ -2276,7 +2385,14 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           const orders = [...new Set(rows.map((r) => r.order_id))];
           const ords = orders.length ? db.prepare(`SELECT * FROM production_orders WHERE id IN (${orders.join(",")})`).all() : [];
           const mm = C.metricsMap(db, orders), risk = Object.fromEntries(ords.map((o) => [o.id, C.derive(o, mm[o.id]).risk]));
-          const items = rows.map((r) => ({ ...r, conflicts: [
+          const norms = Object.fromEntries(db.prepare("SELECT team_id, stage_id, qty_per_shift FROM stage_norms").all().map((n) => [n.team_id + ":" + n.stage_id, n.qty_per_shift]));
+          const grp = Object.fromEntries(db.prepare("SELECT id, COALESCE(parent_id, id) g FROM teams").all().map((t) => [t.id, t.g]));
+          const normOf = (r) => {
+            const t = r.team_id || ords.find((o) => o.id === r.order_id)?.team_id;
+            return t ? norms[t + ":" + r.stage_id] ?? norms[grp[t] + ":" + r.stage_id] : void 0;
+          };
+          const items = rows.map((r) => ({ ...r, norm: normOf(r) ?? null, conflicts: [
+            r.planned_qty && normOf(r) && r.planned_qty > normOf(r) ? `V\u01B0\u1EE3t \u0111\u1ECBnh m\u1EE9c (${normOf(r)}/ca)` : null,
             r.worker_id && cnt[key(r, "w")] > 1 ? "Tr\xF9ng ng\u01B0\u1EDDi c\xF9ng ca" : null,
             r.machine && cnt[key(r, "m")] > 1 ? "Tr\xF9ng m\xE1y c\xF9ng ca" : null,
             !r.worker_id && !r.team_id ? "Thi\u1EBFu nh\xE2n s\u1EF1" : null,
@@ -2287,7 +2403,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
         });
         function checkSchedule(ctx, o, b) {
           if (!/^\d{4}-\d{2}-\d{2}$/.test(b.work_date || "") || !SHIFTS.includes(b.shift)) throw new Denied(400, "BAD_INPUT", "Ng\xE0y ho\u1EB7c ca kh\xF4ng h\u1EE3p l\u1EC7.");
-          const team = checkTeam(ctx, Number(b.team_id) || o.team_id || null, o.workshop_id);
+          const team = Number(b.team_id) ? teamInOrder(ctx, Number(b.team_id), o) : o.team_id ? db.prepare("SELECT * FROM teams WHERE id = ?").get(o.team_id) : null;
           if (b.stage_id && !db.prepare("SELECT 1 FROM stages WHERE id = ? AND product_group = ?").get(b.stage_id, o.product_group)) throw new Denied(400, "BAD_STAGE", "C\xF4ng \u0111o\u1EA1n kh\xF4ng thu\u1ED9c nh\xF3m s\u1EA3n ph\u1EA9m c\u1EE7a l\u1EC7nh.");
           return team;
         }
@@ -2316,8 +2432,14 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           if (!can(ctx, "submit")) throw new Denied(403, "FORBIDDEN", "Kh\xF4ng c\xF3 quy\u1EC1n l\u1EADp y\xEAu c\u1EA7u c\u1EA5p v\u1EADt t\u01B0.");
           const o = loadOrder(ctx, b.order_id);
           if (!["cho_vat_tu", "da_cap_vat_tu", "dang_san_xuat"].includes(o.status)) throw new Denied(409, "INVALID_STATE", `L\u1EC7nh ${o.code} ch\u01B0a \u0111\u01B0\u1EE3c duy\u1EC7t ho\u1EB7c \u0111\xE3 k\u1EBFt th\xFAc.`);
-          const wh = Number(b.warehouse_id) || (db.prepare("SELECT warehouse_id FROM workshops WHERE id = ?").get(o.workshop_id) || {}).warehouse_id;
-          if (!wh) throw new Denied(400, "NO_WAREHOUSE", "X\u01B0\u1EDFng ch\u01B0a g\u1EAFn kho c\u1EA5p v\u1EADt t\u01B0.");
+          const wh = Number(b.warehouse_id) || (db.prepare("SELECT warehouse_id FROM workshops WHERE id = ?").get(o.workshop_id) || {}).warehouse_id || (db.prepare(`SELECT id FROM warehouses WHERE active = 1 AND function = 'vat_tu' AND (workshop_id = ? OR workshop_id IS NULL) ORDER BY id LIMIT 1`).get(o.workshop_id) || {}).id;
+          if (!wh) throw new Denied(400, "NO_WAREHOUSE", "Ch\u01B0a c\xF3 kho v\u1EADt t\u01B0 s\u1EA3n xu\u1EA5t \u0111\u1EC3 c\u1EA5p.");
+          const recv = Number(b.receiver_id) || ctx.user.id;
+          if (recv !== ctx.user.id) {
+            const ok = db.prepare("SELECT 1 FROM users WHERE id = ? AND active = 1").get(recv);
+            const inGroup = o.team_id ? db.prepare("SELECT leader_id FROM teams WHERE id = ?").get(o.team_id).leader_id === recv || myTeams(recv).includes(o.team_id) : true;
+            if (!ok || !inGroup) throw new Denied(400, "BAD_RECEIVER", "Ng\u01B0\u1EDDi nh\u1EADn v\u1EADt t\u01B0 ph\u1EA3i l\xE0 qu\u1EA3n l\xFD ho\u1EB7c nh\xE2n vi\xEAn c\u1EE7a nh\xF3m s\u1EA3n xu\u1EA5t th\u1EF1c hi\u1EC7n l\u1EC7nh.");
+          }
           let lines = Array.isArray(b.lines) && b.lines.length ? b.lines.map((l) => ({ material_id: Number(l.material_id), qty: Number(l.qty) })) : null;
           if (!lines) {
             const issued = C.materialIssued(db, o.id);
@@ -2327,7 +2449,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           if (!lines.length) throw new Denied(409, "NOTHING_TO_REQUEST", `L\u1EC7nh ${o.code} \u0111\xE3 \u0111\u1EE7 v\u1EADt t\u01B0 theo \u0111\u1ECBnh m\u1EE9c.`);
           const code = nextCode(db, "material_requests", "YCVT");
           if (b.stage_id && !db.prepare("SELECT 1 FROM stages WHERE id = ? AND product_group = ?").get(b.stage_id, o.product_group)) throw new Denied(400, "BAD_STAGE", "C\xF4ng \u0111o\u1EA1n kh\xF4ng thu\u1ED9c nh\xF3m s\u1EA3n ph\u1EA9m c\u1EE7a l\u1EC7nh.");
-          const rid = db.prepare("INSERT INTO material_requests (code, order_id, warehouse_id, note, created_by, created_at, stage_id, team_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(code, o.id, wh, b.note || null, ctx.user.id, C.nowIso(), Number(b.stage_id) || null, o.team_id || null).lastInsertRowid;
+          const rid = db.prepare("INSERT INTO material_requests (code, order_id, warehouse_id, note, created_by, created_at, stage_id, team_id, receiver_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(code, o.id, wh, b.note || null, ctx.user.id, C.nowIso(), Number(b.stage_id) || null, o.team_id || null, recv).lastInsertRowid;
           for (const l of lines) db.prepare("INSERT INTO material_request_lines (request_id, material_id, requested_qty) VALUES (?, ?, ?)").run(rid, l.material_id, l.qty);
           audit(db, { user: ctx.user, action: "tao_chung_tu", objectType: "material_request", objectCode: code, changes: { lenh: o.code, so_dong: lines.length }, ip });
           return { request_id: rid, code };
@@ -2349,7 +2471,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             f.push("o.code LIKE ?");
             fp.push(`%${req.query.order}%`);
           }
-          const rows = db.prepare(`SELECT q.*, o.code AS order_code, k.name AS sku_name, w.code AS warehouse_code, u.full_name AS created_by_name, st.name AS stage_name, tm.name AS team_name FROM material_requests q
+          const rows = db.prepare(`SELECT q.*, o.code AS order_code, k.name AS sku_name, w.code AS warehouse_code, u.full_name AS created_by_name, rv.full_name AS receiver_name, st.name AS stage_name, tm.name AS team_name FROM material_requests q LEFT JOIN users rv ON rv.id = COALESCE(q.receiver_id, q.created_by)
       JOIN production_orders o ON o.id = q.order_id JOIN skus k ON k.id = o.sku_id JOIN warehouses w ON w.id = q.warehouse_id JOIN users u ON u.id = q.created_by
       LEFT JOIN stages st ON st.id = q.stage_id LEFT JOIN teams tm ON tm.id = o.team_id
       WHERE (${s.sql}${own}) ${f.length ? "AND " + f.join(" AND ") : ""} ORDER BY q.id DESC LIMIT 300`).all(...s.params, ...fp);
@@ -2366,16 +2488,17 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
               received: sum((l) => OKS.includes(l.move_status) ? l.received_qty ?? l.issued_qty : 0),
               diff: sum((l) => l.discrepancy_qty)
             };
-            return { ...r, lines: ls, totals, can_issue: r.status === "cho_kho" && can(req.ctx, "stock") && r.created_by !== req.ctx.user.id };
+            return { ...r, lines: ls, totals, can_issue: r.status === "cho_kho" && can(req.ctx, "stock") && r.created_by !== req.ctx.user.id && (r.receiver_id || r.created_by) !== req.ctx.user.id && (!req.ctx.warehouseId || r.warehouse_id === req.ctx.warehouseId) };
           }));
         });
         app.post("/api/production/material-requests/:id/issue", need("stock"), idempotent((req) => {
           const q = db.prepare("SELECT * FROM material_requests WHERE id = ?").get(req.params.id);
           if (!q) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng t\xECm th\u1EA5y y\xEAu c\u1EA7u.");
           const wh = db.prepare("SELECT * FROM warehouses WHERE id = ?").get(q.warehouse_id);
-          if (req.ctx.workshopId && wh.workshop_id !== req.ctx.workshopId) throw new Denied(404, "NOT_FOUND", "Y\xEAu c\u1EA7u ngo\xE0i ph\u1EA1m vi kho \u0111\u01B0\u1EE3c c\u1EA5p.");
+          if (req.ctx.workshopId && wh.workshop_id !== req.ctx.workshopId || req.ctx.warehouseId && wh.id !== req.ctx.warehouseId) throw new Denied(404, "NOT_FOUND", "Y\xEAu c\u1EA7u ngo\xE0i ph\u1EA1m vi kho \u0111\u01B0\u1EE3c c\u1EA5p.");
           if (q.status !== "cho_kho") throw new Denied(409, "INVALID_STATE", "Y\xEAu c\u1EA7u \u0111\xE3 \u0111\u01B0\u1EE3c x\u1EED l\xFD.");
-          if (q.created_by === req.ctx.user.id) throw new Denied(403, "SOD_SAME_PERSON", "Ng\u01B0\u1EDDi l\u1EADp y\xEAu c\u1EA7u kh\xF4ng t\u1EF1 giao v\u1EADt t\u01B0 cho m\xECnh.");
+          const receiver = q.receiver_id || q.created_by;
+          if (q.created_by === req.ctx.user.id || receiver === req.ctx.user.id) throw new Denied(403, "SOD_SAME_PERSON", "Ng\u01B0\u1EDDi l\u1EADp/nh\u1EADn v\u1EADt t\u01B0 kh\xF4ng t\u1EF1 giao v\u1EADt t\u01B0 cho m\xECnh.");
           const o = db.prepare("SELECT * FROM production_orders WHERE id = ?").get(q.order_id);
           const p = db.prepare("SELECT locked FROM periods WHERE period = ?").get(C.today().slice(0, 7));
           if (p && p.locked) throw new Denied(423, "PERIOD_LOCKED", "K\u1EF3 hi\u1EC7n t\u1EA1i \u0111\xE3 kh\xF3a.");
@@ -2391,7 +2514,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             if (bal.available < qty) throw new Denied(409, "INSUFFICIENT_STOCK", `Kh\xF4ng \u0111\u1EE7 t\u1ED3n kh\u1EA3 d\u1EE5ng ${l.code}: c\xF2n ${bal.available} ${l.unit}, y\xEAu c\u1EA7u ${qty}.`);
             const code = nextCode(db, "stock_moves", "PX");
             const mid = db.prepare(`INSERT INTO stock_moves (code, move_type, warehouse_id, material_id, quantity, unit_price, period, ref, note, created_by, receiver_id, created_at, order_id, lot_no)
-        VALUES (?, 'xuat', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(code, q.warehouse_id, l.material_id, qty, l.unit_price, C.today().slice(0, 7), o.code, `C\u1EA5p theo ${q.code}`, req.ctx.user.id, q.created_by, C.nowIso(), o.id, lotBy[l.id] || null).lastInsertRowid;
+        VALUES (?, 'xuat', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(code, q.warehouse_id, l.material_id, qty, l.unit_price, C.today().slice(0, 7), o.code, `C\u1EA5p theo ${q.code}`, req.ctx.user.id, receiver, C.nowIso(), o.id, lotBy[l.id] || null).lastInsertRowid;
             db.prepare("UPDATE material_request_lines SET move_id = ? WHERE id = ?").run(mid, l.id);
             made.push(code);
           }
@@ -2432,7 +2555,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           if (!["da_cap_vat_tu", "dang_san_xuat"].includes(o.status)) throw new Denied(409, "INVALID_STATE", "Ch\u1EC9 ph\xE2n c\xF4ng khi l\u1EC7nh \u0111\xE3 c\xF3 v\u1EADt t\u01B0 ho\u1EB7c \u0111ang s\u1EA3n xu\u1EA5t.");
           const st = db.prepare("SELECT * FROM stages WHERE id = ? AND product_group = ?").get(b.stage_id, o.product_group);
           if (!st) throw new Denied(400, "BAD_STAGE", "C\xF4ng \u0111o\u1EA1n kh\xF4ng thu\u1ED9c nh\xF3m s\u1EA3n ph\u1EA9m c\u1EE7a l\u1EC7nh.");
-          const team = checkTeam(req.ctx, Number(b.team_id) || null, o.workshop_id);
+          const team = teamInOrder(req.ctx, Number(b.team_id) || null, o) || (o.team_id ? db.prepare("SELECT * FROM teams WHERE id = ?").get(o.team_id) : null);
           const mainId = Number(b.assignee_id) || team && team.leader_id;
           const u = mainId && db.prepare("SELECT * FROM users WHERE id = ? AND active = 1").get(mainId);
           if (!u) throw new Denied(400, "BAD_USER", "Ph\u1EA3i ch\u1ECDn nh\xE2n vi\xEAn ho\u1EB7c t\u1ED5 c\xF3 t\u1ED5 tr\u01B0\u1EDFng l\xE0m ng\u01B0\u1EDDi ph\u1EE5 tr\xE1ch ch\xEDnh.");
@@ -2515,7 +2638,8 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           const held = b.material_held == null || b.material_held === "" ? null : Number(b.material_held);
           if (held != null && !(held >= 0)) throw new Denied(400, "BAD_QTY", "V\u1EADt t\u01B0 c\xF2n gi\u1EEF kh\xF4ng h\u1EE3p l\u1EC7.");
           const task = db.prepare("SELECT team_id FROM tasks WHERE order_id = ? AND (assignee_id = ? OR co_workers LIKE ?) AND team_id IS NOT NULL ORDER BY (stage_id = ?) DESC, id DESC LIMIT 1").get(o.id, req.ctx.user.id, `%,${req.ctx.user.id},%`, st.id);
-          const team = checkTeam(req.ctx, Number(b.team_id) || task && task.team_id || o.team_id || null, o.workshop_id);
+          const tid = Number(b.team_id) || task && task.team_id || o.team_id || null;
+          const team = tid ? Number(b.team_id) ? teamInOrder(req.ctx, tid, o) : db.prepare("SELECT * FROM teams WHERE id = ?").get(tid) : null;
           let lot = null, input = null;
           if (b.input_lot_id) {
             input = Number(b.qty_input);
@@ -2561,8 +2685,9 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           const m = C.orderMetrics(db, o), qty = Number(b.qty);
           if (!(qty > 0)) throw new Denied(400, "BAD_QTY", "S\u1ED1 l\u01B0\u1EE3ng \u0111\u1EC1 ngh\u1ECB nh\u1EADp ph\u1EA3i l\u1EDBn h\u01A1n 0.");
           if (qty > m.can_request_import) throw new Denied(409, "OVER_QC", `Ch\u1EC9 \u0111\u1EC1 ngh\u1ECB nh\u1EADp h\xE0ng \u0111\u1EA1t QC ch\u01B0a nh\u1EADp: t\u1ED1i \u0111a ${m.can_request_import}.`);
-          const wh = Number(b.warehouse_id) || (db.prepare("SELECT warehouse_id FROM workshops WHERE id = ?").get(o.workshop_id) || {}).warehouse_id;
-          if (!wh) throw new Denied(400, "NO_WAREHOUSE", "Ch\u01B0a ch\u1ECDn kho nh\u1EADn th\xE0nh ph\u1EA9m.");
+          const whOf = (fn) => (db.prepare(`SELECT id FROM warehouses WHERE active = 1 AND function = ? AND (workshop_id = ? OR workshop_id IS NULL) ORDER BY id LIMIT 1`).get(fn, o.workshop_id) || {}).id;
+          const wh = Number(b.warehouse_id) || o.order_type === "oem" && whOf("oem") || whOf("thanh_pham") || (db.prepare("SELECT warehouse_id FROM workshops WHERE id = ?").get(o.workshop_id) || {}).warehouse_id;
+          if (!wh) throw new Denied(400, "NO_WAREHOUSE", "Ch\u01B0a c\xF3 kho th\xE0nh ph\u1EA9m \u0111\u1EC3 nh\u1EADn h\xE0ng.");
           const code = nextCode(db, "fg_receipts", "NTP");
           db.prepare("INSERT INTO fg_receipts (code, order_id, warehouse_id, requested_qty, requested_by, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(code, o.id, wh, qty, ctx.user.id, C.nowIso());
           audit(db, { user: ctx.user, action: "tao_chung_tu", objectType: "fg_receipt", objectCode: code, changes: { lenh: o.code, so_luong: qty, oem: o.order_type === "oem" ? o.customer_name : null }, ip });
@@ -2587,7 +2712,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             ...f2,
             remaining: Math.max(0, f2.requested_qty - (f2.received_qty || 0)),
             confirms: conf.filter((x) => x.receipt_id === f2.id),
-            can_confirm: ["cho_kho_xac_nhan", "nhap_mot_phan"].includes(f2.status) && can(req.ctx, "stock") && f2.requested_by !== req.ctx.user.id
+            can_confirm: ["cho_kho_xac_nhan", "nhap_mot_phan"].includes(f2.status) && can(req.ctx, "stock") && f2.requested_by !== req.ctx.user.id && (!req.ctx.warehouseId || f2.warehouse_id === req.ctx.warehouseId)
           })));
         });
         app.get("/api/production/fg-flow", need("view"), (req, res) => {
@@ -2623,7 +2748,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           const f = db.prepare("SELECT * FROM fg_receipts WHERE id = ?").get(req.params.id);
           if (!f) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng t\xECm th\u1EA5y phi\u1EBFu.");
           const wh = db.prepare("SELECT * FROM warehouses WHERE id = ?").get(f.warehouse_id);
-          if (req.ctx.workshopId && wh.workshop_id !== req.ctx.workshopId) throw new Denied(404, "NOT_FOUND", "Phi\u1EBFu ngo\xE0i ph\u1EA1m vi kho.");
+          if (req.ctx.workshopId && wh.workshop_id !== req.ctx.workshopId || req.ctx.warehouseId && wh.id !== req.ctx.warehouseId) throw new Denied(404, "NOT_FOUND", "Phi\u1EBFu ngo\xE0i ph\u1EA1m vi kho.");
           if (!["cho_kho_xac_nhan", "nhap_mot_phan"].includes(f.status)) throw new Denied(409, "INVALID_STATE", "Phi\u1EBFu \u0111\xE3 \u0111\u01B0\u1EE3c x\u1EED l\xFD.");
           if (f.requested_by === req.ctx.user.id) throw new Denied(403, "SOD_SAME_PERSON", "Ng\u01B0\u1EDDi \u0111\u1EC1 ngh\u1ECB nh\u1EADp kh\xF4ng t\u1EF1 x\xE1c nh\u1EADn nh\u1EADp kho.");
           const b = req.body || {}, mode = b.mode || "du", reason = String(b.reason || "").trim();
@@ -2817,11 +2942,14 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           const to = db.prepare("SELECT * FROM stages WHERE id = ? AND product_group = ?").get(b.to_stage_id, l.product_group);
           if (!to || to.seq <= l.stage_seq) throw new Denied(400, "BAD_STAGE", "C\xF4ng \u0111o\u1EA1n nh\u1EADn ph\u1EA3i l\xE0 c\xF4ng \u0111o\u1EA1n sau, c\xF9ng quy tr\xECnh.");
           const team = b.to_team_id ? db.prepare("SELECT * FROM teams WHERE id = ? AND active = 1").get(b.to_team_id) : null;
-          if (b.to_team_id && (!team || team.workshop_id !== l.workshop_id)) throw new Denied(400, "BAD_TEAM", "T\u1ED5 nh\u1EADn kh\xF4ng thu\u1ED9c x\u01B0\u1EDFng c\u1EE7a l\xF4.");
+          if (b.to_team_id && (!team || team.workshop_id !== l.workshop_id)) throw new Denied(400, "BAD_TEAM", "T\u1ED5 nh\u1EADn kh\xF4ng thu\u1ED9c \u0111\u1ECBa \u0111i\u1EC3m c\u1EE7a l\xF4.");
+          const lotGroup = l.team_id ? groupOf(db.prepare("SELECT * FROM teams WHERE id = ?").get(l.team_id)) : null;
+          if (team && lotGroup && groupOf(team).id !== lotGroup.id) throw new Denied(400, "TEAM_NOT_IN_GROUP", "Ch\u1EC9 b\xE0n giao trong c\xF9ng nh\xF3m s\u1EA3n xu\u1EA5t c\u1EE7a l\xF4.");
           const rid = Number(b.receiver_id);
           if (!rid || rid === u.id) throw new Denied(403, "SOD_SAME_PERSON", "Ng\u01B0\u1EDDi nh\u1EADn ph\u1EA3i kh\xE1c ng\u01B0\u1EDDi giao; ng\u01B0\u1EDDi giao kh\xF4ng k\xFD thay ng\u01B0\u1EDDi nh\u1EADn.");
           if (!db.prepare("SELECT 1 FROM users WHERE id = ? AND active = 1").get(rid)) throw new Denied(400, "BAD_USER", "Ng\u01B0\u1EDDi nh\u1EADn kh\xF4ng h\u1EE3p l\u1EC7.");
-          if (team && team.leader_id !== rid && !myTeams(rid).includes(team.id)) throw new Denied(400, "RECEIVER_NOT_IN_TEAM", `Ng\u01B0\u1EDDi nh\u1EADn kh\xF4ng thu\u1ED9c ${team.name}.`);
+          const target = team || lotGroup;
+          if (target && target.leader_id !== rid && !myTeams(rid).includes(target.id)) throw new Denied(400, "RECEIVER_NOT_IN_TEAM", `Ng\u01B0\u1EDDi nh\u1EADn kh\xF4ng thu\u1ED9c ${target.name}.`);
           const code = W.code(db, "wip_transfers", "BG");
           const tid = db.prepare(`INSERT INTO wip_transfers (code, lot_id, to_stage_id, to_team_id, location, sent_qty, sender_id, receiver_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(code, l.id, to.id, team ? team.id : null, b.location || null, qty, u.id, rid, C.nowIso()).lastInsertRowid;
           W.setQty(db, l, Math.round((l.qty - qty) * 1e3) / 1e3);
@@ -2856,7 +2984,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             stage_id: src.stage_id,
             next_stage_id: t.to_stage_id,
             workshop_id: src.workshop_id,
-            team_id: t.to_team_id,
+            team_id: t.to_team_id || src.team_id,
             holder_id: req.ctx.user.id,
             location: b.location || t.location,
             qty: got,
@@ -2884,7 +3012,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
               W.event(db, lot.id, "tim_thay", t.diff_qty, { ref: t.code, reason: note, user: req.ctx.user });
             } else {
               const src = db.prepare("SELECT * FROM wip_lots WHERE id = ?").get(t.lot_id);
-              lot = W.newLot(db, { order_id: src.order_id, stage_id: src.stage_id, next_stage_id: t.to_stage_id, workshop_id: src.workshop_id, team_id: t.to_team_id, holder_id: t.receiver_id, location: t.location, qty: t.diff_qty, source_transfer_id: t.id, customer_id: src.customer_id }, req.ctx.user, { ref: t.code, reason: note });
+              lot = W.newLot(db, { order_id: src.order_id, stage_id: src.stage_id, next_stage_id: t.to_stage_id, workshop_id: src.workshop_id, team_id: t.to_team_id || src.team_id, holder_id: t.receiver_id, location: t.location, qty: t.diff_qty, source_transfer_id: t.id, customer_id: src.customer_id }, req.ctx.user, { ref: t.code, reason: note });
               db.prepare("UPDATE wip_transfers SET new_lot_id = ? WHERE id = ?").run(lot.id, t.id);
             }
           } else W.event(db, t.new_lot_id || t.lot_id, "hao_hut", -t.diff_qty, { ref: t.code, reason: note, user: req.ctx.user });
@@ -2952,7 +3080,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
               unit: o.unit,
               workshop_code: o.workshop_code,
               team_id: o.team_id,
-              team_name: o.team_name || "(Ch\u01B0a g\u1EAFn t\u1ED5)",
+              team_name: o.team_name || "(Ch\u01B0a g\u1EAFn nh\xF3m)",
               plan: o.plan_qty,
               qc_pass: o.qc_pass,
               imported: o.imported,
@@ -2987,6 +3115,10 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             w.push("wh.workshop_id = ?");
             p.push(req.ctx.workshopId);
           }
+          if (req.ctx.warehouseId) {
+            w.push("wh.id = ?");
+            p.push(req.ctx.warehouseId);
+          }
           const rows = db.prepare(`SELECT wh.code AS warehouse_code, wh.name AS warehouse_name, k.code AS sku_code, k.name AS sku_name, k.unit, b.name AS brand_name,
         COALESCE(SUM(f.received_qty), 0) AS on_hand,
         COALESCE(SUM(CASE WHEN o.order_type = 'oem' THEN f.received_qty END), 0) AS oem_owned,
@@ -3001,16 +3133,39 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             w.push("t.workshop_id = ?");
             p.push(req.ctx.workshopId);
           }
-          const teams = db.prepare(`SELECT t.*, w.code AS workshop_code, w.name AS workshop_name, u.full_name AS leader_name FROM teams t JOIN workshops w ON w.id = t.workshop_id LEFT JOIN users u ON u.id = t.leader_id
+          const teams = db.prepare(`SELECT t.*, COALESCE(t.product_group, pt.product_group) AS product_group, pt.name AS parent_name, w.code AS workshop_code, w.name AS workshop_name, u.full_name AS leader_name
+      FROM teams t JOIN workshops w ON w.id = t.workshop_id LEFT JOIN teams pt ON pt.id = t.parent_id LEFT JOIN users u ON u.id = t.leader_id
       WHERE ${w.join(" AND ")} ORDER BY w.code, t.code`).all(...p);
           const mem = db.prepare(`SELECT m.*, u.full_name, u.username FROM team_members m JOIN users u ON u.id = m.user_id ORDER BY u.full_name`).all();
           const d = C.today();
-          res.json(teams.map((t) => ({ ...t, members: mem.filter((m) => m.team_id === t.id).map((m) => ({ ...m, active: (!m.valid_from || m.valid_from <= d) && (!m.valid_to || m.valid_to >= d) })) })));
+          const norms = db.prepare("SELECT n.*, s.name AS stage_name, s.seq FROM stage_norms n JOIN stages s ON s.id = n.stage_id ORDER BY s.seq").all();
+          const machines = db.prepare("SELECT * FROM machines WHERE active = 1 ORDER BY code").all();
+          const stages = db.prepare("SELECT * FROM stages ORDER BY product_group, seq").all();
+          res.json(teams.map((t) => ({
+            ...t,
+            members: mem.filter((m) => m.team_id === t.id).map((m) => ({ ...m, active: (!m.valid_from || m.valid_from <= d) && (!m.valid_to || m.valid_to >= d) })),
+            stages: stages.filter((s) => s.product_group === t.product_group),
+            norms: norms.filter((n) => n.team_id === t.id),
+            machines: machines.filter((m) => m.team_id === t.id)
+          })));
         });
+        app.post("/api/production/teams/:id/norms", need("view"), idempotent((req) => {
+          const t = db.prepare("SELECT * FROM teams WHERE id = ?").get(req.params.id);
+          if (!t) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng t\xECm th\u1EA5y nh\xF3m.");
+          if (!can(req.ctx, "manage_catalog") && !(can(req.ctx, "submit") && (!req.ctx.teamId || req.ctx.teamId === t.id))) throw new Denied(403, "FORBIDDEN", "Kh\xF4ng c\xF3 quy\u1EC1n s\u1EEDa \u0111\u1ECBnh m\u1EE9c.");
+          const b = req.body || {}, q = Number(b.qty_per_shift);
+          const pg = t.product_group || (groupOf(t) || {}).product_group;
+          if (!db.prepare("SELECT 1 FROM stages WHERE id = ? AND product_group = ?").get(b.stage_id, pg)) throw new Denied(400, "BAD_STAGE", "C\xF4ng \u0111o\u1EA1n kh\xF4ng thu\u1ED9c quy tr\xECnh c\u1EE7a nh\xF3m.");
+          if (!(q > 0)) throw new Denied(400, "BAD_QTY", "\u0110\u1ECBnh m\u1EE9c ph\u1EA3i l\u1EDBn h\u01A1n 0.");
+          const old = db.prepare("SELECT * FROM stage_norms WHERE team_id = ? AND stage_id = ?").get(t.id, b.stage_id);
+          db.prepare("INSERT INTO stage_norms (team_id, stage_id, qty_per_shift, note) VALUES (?, ?, ?, ?) ON CONFLICT(team_id, stage_id) DO UPDATE SET qty_per_shift = excluded.qty_per_shift, note = excluded.note").run(t.id, b.stage_id, q, b.note || null);
+          audit(db, { user: req.ctx.user, action: "sua_dinh_muc", objectType: "team", objectCode: t.code, changes: { cong_doan: b.stage_id, truoc: old ? old.qty_per_shift : null, sau: q }, ip: req.ip });
+          return { ok: true };
+        }));
         app.post("/api/production/teams/:id/members", need("view"), idempotent((req) => {
           const t = db.prepare("SELECT * FROM teams WHERE id = ?").get(req.params.id);
           if (!t) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng t\xECm th\u1EA5y t\u1ED5.");
-          if (!can(req.ctx, "manage_catalog") && !(can(req.ctx, "submit") && (!req.ctx.workshopId || req.ctx.workshopId === t.workshop_id) && !req.ctx.teamId)) throw new Denied(403, "FORBIDDEN", "Kh\xF4ng c\xF3 quy\u1EC1n ph\xE2n b\u1ED5 nh\xE2n s\u1EF1 v\xE0o t\u1ED5.");
+          if (!can(req.ctx, "manage_catalog") && !(can(req.ctx, "submit") && (!req.ctx.workshopId || req.ctx.workshopId === t.workshop_id) && (!req.ctx.teamId || req.ctx.teamId === t.id || req.ctx.teamId === t.parent_id))) throw new Denied(403, "FORBIDDEN", "Kh\xF4ng c\xF3 quy\u1EC1n ph\xE2n b\u1ED5 nh\xE2n s\u1EF1 v\xE0o nh\xF3m/t\u1ED5 n\xE0y.");
           const b = req.body || {}, uid = Number(b.user_id);
           if (!db.prepare("SELECT 1 FROM users WHERE id = ? AND active = 1").get(uid)) throw new Denied(400, "BAD_USER", "Nh\xE2n vi\xEAn kh\xF4ng h\u1EE3p l\u1EC7.");
           if (!isDate(b.valid_from) || !isDate(b.valid_to) || b.valid_from && b.valid_to && b.valid_to < b.valid_from) throw new Denied(400, "BAD_DATE", "Th\u1EDDi h\u1EA1n kh\xF4ng h\u1EE3p l\u1EC7.");
@@ -3040,7 +3195,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             worker: ["u.username", "u.full_name"],
             brand: ["COALESCE(b.code,'-')", "COALESCE(b.name,'Kh\xF4ng th\u01B0\u01A1ng hi\u1EC7u')"],
             stage: ["st.code", "st.name"],
-            team: ["COALESCE(tm.code,'-')", "COALESCE(tm.name,'Ch\u01B0a g\u1EAFn t\u1ED5')"],
+            team: ["COALESCE(tm.code,'-')", "COALESCE(tm.name,'Ch\u01B0a g\u1EAFn nh\xF3m')"],
             oem: ["CASE WHEN o.order_type = 'oem' THEN COALESCE(cu.code,'OEM') ELSE 'NB' END", "CASE WHEN o.order_type = 'oem' THEN 'OEM \xB7 ' || COALESCE(cu.name,'') ELSE 'H\xE0ng n\u1ED9i b\u1ED9' END"]
           }[by];
           const f = [], fp = [];
@@ -3169,7 +3324,14 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             roleLabel: c.roleLabel,
             actions: [...c.actions],
             sensitive: c.sensitive,
-            scope: c.ownOnly ? "D\u1EEF li\u1EC7u c\u1EE7a t\xF4i" : ws ? `X\u01B0\u1EDFng ${ws.code} \xB7 ${ws.name}` + (c.teamId ? " \xB7 " + ((db.prepare("SELECT name FROM teams WHERE id = ?").get(c.teamId) || {}).name || "") : "") : "To\xE0n b\u1ED9 ph\u1EA1m vi \u0111\u01B0\u1EE3c c\u1EA5p",
+            // Một địa điểm sản xuất: không hiển thị mã xưởng (V2.4); nhiều địa điểm thì ghi rõ địa điểm
+            scope: c.ownOnly ? "D\u1EEF li\u1EC7u c\u1EE7a t\xF4i" : (() => {
+              const single = db.prepare("SELECT COUNT(*) n FROM workshops WHERE active = 1").get().n <= 1;
+              const tm = c.teamId ? (db.prepare("SELECT name FROM teams WHERE id = ?").get(c.teamId) || {}).name : null;
+              const wh = c.warehouseId ? (db.prepare("SELECT name FROM warehouses WHERE id = ?").get(c.warehouseId) || {}).name : null;
+              const site = ws ? single ? "B\u1ED9 ph\u1EADn s\u1EA3n xu\u1EA5t" : `X\u01B0\u1EDFng ${ws.code} \xB7 ${ws.name}` : "To\xE0n b\u1ED9 ph\u1EA1m vi \u0111\u01B0\u1EE3c c\u1EA5p";
+              return [site, tm, wh].filter(Boolean).join(" \xB7 ");
+            })(),
             teamId: c.teamId,
             roles: c.roles.map((r) => ({ role: r.role, label: ROLE_DEFS[r.role].label, workshop_id: r.workshop_id, team_id: r.team_id, approval_limit: r.approval_limit, valid_to: r.valid_to }))
           });
@@ -3435,7 +3597,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
   var require_entry = __commonJS({
     "../kfe/demo/entry.js"() {
       var { makeRes } = require_shims();
-      var STORE = "kf_demo_sqlite_v3";
+      var STORE = "kf_demo_sqlite_v4";
       var TOKEN = "kf_demo_token";
       var PASSWORD = "demo";
       var toB64 = (u8) => {

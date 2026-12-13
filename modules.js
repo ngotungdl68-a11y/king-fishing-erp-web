@@ -5,9 +5,15 @@
 const FIELD_LABELS = {
   code: 'Mã', name: 'Tên', unit: 'Đơn vị', group_name: 'Nhóm', min_stock: 'Tồn tối thiểu', unit_price: 'Đơn giá',
   department_id: 'Bộ phận', manager_id: 'Người phụ trách', warehouse_id: 'Kho', workshop_id: 'Xưởng', is_oem: 'Khách OEM', brand_id: 'Thương hiệu',
-  leader_id: 'Tổ trưởng', scope_note: 'Phạm vi công việc'
+  leader_id: 'Người quản lý', scope_note: 'Phạm vi công việc', product_group: 'Quy trình kỹ thuật', parent_id: 'Thuộc nhóm (nếu là tổ)', team_id: 'Nhóm sản xuất', note: 'Ghi chú',
+  function: 'Chức năng kho', location: 'Vị trí', owner: 'Chủ sở hữu', keeper_id: 'Người chịu trách nhiệm'
 };
-const REF_SOURCE = { department_id: 'departments', workshop_id: 'workshops', warehouse_id: 'warehouses', brand_id: 'brands', manager_id: 'people', leader_id: 'people' };
+// Lựa chọn cố định (máy chủ kiểm tra lại)
+const ENUMS = {
+  function: [['vat_tu', 'Kho vật tư sản xuất'], ['thanh_pham', 'Kho thành phẩm'], ['ban_thanh_pham', 'Khu bán thành phẩm'], ['kinh_doanh', 'Kho hàng kinh doanh'], ['oem', 'Kho hàng OEM của khách']],
+  product_group: [['theo', 'Thẻo'], ['truc', 'Trục'], ['phao', 'Phao']]
+};
+const REF_SOURCE = { department_id: 'departments', workshop_id: 'workshops', warehouse_id: 'warehouses', brand_id: 'brands', manager_id: 'people', leader_id: 'people', keeper_id: 'people', parent_id: 'teams', team_id: 'teams' };
 const MOVE_STATUS = { cho_ky_nhan: ['Chờ ký nhận', 'p1'], da_ky_nhan: ['Đã ký nhận', 'ok'], da_huy: ['Đã hủy', 'off'] };
 
 function put(root, ...kids) { root.replaceChildren(...kids.flat().filter(k => k != null && k !== false)); }
@@ -34,6 +40,7 @@ async function pageCatalog(root) {
   const cat = cats.find(c => c.key === catalogTab) || cats[0];
   const canEdit = state.me.actions.includes('manage_catalog');
   const [rows, refs] = await Promise.all([api(`/api/catalog/${cat.key}${canEdit ? '?all=1' : ''}`), loadRefs(cat.fields)]);
+  const shownFields = cat.fields.filter(f => !(f === 'workshop_id' && (refs[f] || []).length <= 1 && cat.key !== 'workshops'));
   const refName = (f, v) => { const o = (refs[f] || []).find(x => String(x[0]) === String(v)); return o ? o[1] : ''; };
   let editing = null;
 
@@ -42,6 +49,10 @@ async function pageCatalog(root) {
     editing = row;
     form.replaceChildren(...cat.fields.map(f => {
       const v = row ? row[f] : '';
+      // Một địa điểm sản xuất: không bắt chọn Xưởng cho nhóm/kho (máy chủ tự gắn) — V2.4
+      if (f === 'workshop_id' && (refs[f] || []).length <= 1 && ['teams', 'warehouses', 'machines'].includes(cat.key)) return h('input', { type: 'hidden', name: f, value: v || ((refs[f] || [])[0] || [''])[0] });
+      if (ENUMS[f]) return field(FIELD_LABELS[f], select(f, (f === 'product_group' ? [['', '— (tổ: theo nhóm) —']] : []).concat(ENUMS[f]), v ?? ''));
+      if (f === 'parent_id') return field(FIELD_LABELS[f], select(f, [['', '— Đây là nhóm sản xuất —']].concat((refs[f] || []).filter(o => !row || String(o[0]) !== String(row.id))), v ?? ''));
       if (REF_SOURCE[f]) return field(FIELD_LABELS[f], select(f, [['', '— Không —']].concat(refs[f] || []), v ?? ''));
       if (f === 'is_oem') return field(FIELD_LABELS[f], select(f, [['0', 'Không'], ['1', 'Có']], v ? 1 : 0));
       const num = ['min_stock', 'unit_price'].includes(f);
@@ -66,6 +77,7 @@ async function pageCatalog(root) {
     catch (err) { toast(err.message, true); }
   };
   const cell = (r, f) => {
+    if (ENUMS[f]) return (ENUMS[f].find(x => x[0] === r[f]) || ['', r[f] || ''])[1];
     if (REF_SOURCE[f]) return refName(f, r[f]);
     if (f === 'is_oem') return r[f] ? 'Có' : '';
     if (f === 'unit_price') return fmtMoney(r[f]);
@@ -77,9 +89,9 @@ async function pageCatalog(root) {
     canEdit ? h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Thêm / sửa ' + cat.label.toLowerCase()), h('span', { class: 'muted small' }, 'Mã không trùng · không xóa, chỉ ngừng sử dụng · mọi thay đổi ghi nhật ký')), form) : null,
     h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, cat.label), h('span', { class: 'muted small' }, rows.length + ' bản ghi')),
       h('div', { class: 'scroll' }, h('table', { class: 'cards' },
-        h('thead', {}, h('tr', {}, cat.fields.map(f => h('th', { scope: 'col' }, FIELD_LABELS[f] || f)), h('th', { scope: 'col' }, 'Trạng thái'), canEdit ? h('th', { scope: 'col' }, 'Thao tác') : null)),
+        h('thead', {}, h('tr', {}, shownFields.map(f => h('th', { scope: 'col' }, FIELD_LABELS[f] || f)), h('th', { scope: 'col' }, 'Trạng thái'), canEdit ? h('th', { scope: 'col' }, 'Thao tác') : null)),
         h('tbody', {}, rows.map(r => h('tr', {},
-          cat.fields.map(f => h('td', { 'data-label': FIELD_LABELS[f] || f, class: f === 'unit_price' || f === 'min_stock' ? 'num' : '' }, f === 'code' ? h('strong', {}, r[f]) : cell(r, f))),
+          shownFields.map(f => h('td', { 'data-label': FIELD_LABELS[f] || f, class: f === 'unit_price' || f === 'min_stock' ? 'num' : '' }, f === 'code' ? h('strong', {}, r[f]) : cell(r, f))),
           h('td', { 'data-label': 'Trạng thái' }, h('span', { class: 'pill ' + (r.active ? 'ok' : 'off') }, r.active ? 'Đang dùng' : 'Ngừng')),
           canEdit ? h('td', { 'data-label': 'Thao tác' }, h('div', { style: 'display:flex;gap:6px' },
             h('button', { class: 'btn', type: 'button', onclick: () => { buildForm(r); window.scrollTo({ top: 0, behavior: 'smooth' }); } }, 'Sửa'),
@@ -88,22 +100,36 @@ async function pageCatalog(root) {
     cat.key === 'teams' ? await teamMembersCard() : null);
 }
 
-// Nhân sự theo tổ: một người có thể thuộc nhiều tổ theo thời gian; kết thúc phân bổ thay vì xóa (giữ lịch sử)
+// Nhóm sản xuất (V2.4): người quản lý, nhân viên (một người có thể thuộc nhiều nhóm, làm nhiều công đoạn), máy móc, công đoạn, định mức năng suất.
+// Phân bổ có thời hạn; kết thúc phân bổ thay vì xóa để giữ lịch sử.
 async function teamMembersCard() {
   const [teams, people] = await Promise.all([api('/api/production/teams'), api('/api/people')]);
-  const can = state.me.actions.includes('manage_catalog') || (state.me.actions.includes('submit') && !state.me.teamId);
-  const f = h('form', { class: 'form-grid' }, field('Tổ', select('team', teams.map(t => [t.id, `${t.workshop_code} · ${t.name}`]))), field('Nhân viên', select('user_id', people.map(p => [p.id, p.full_name]))),
+  const can = state.me.actions.includes('manage_catalog') || (state.me.actions.includes('submit'));
+  const f = h('form', { class: 'form-grid' }, field('Nhóm / tổ', select('team', teams.map(t => [t.id, (t.parent_id ? '— ' : '') + t.name]))), field('Nhân viên', select('user_id', people.map(p => [p.id, p.full_name]))),
     field('Từ ngày', h('input', { name: 'valid_from', type: 'date', value: new Date().toISOString().slice(0, 10) })), field('Đến ngày (để trống = chưa hết)', h('input', { name: 'valid_to', type: 'date' })),
-    h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Phân bổ vào tổ')));
+    h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Phân bổ vào nhóm')));
   f.addEventListener('submit', async (e) => { e.preventDefault(); const v = Object.fromEntries(new FormData(f)); try { await api(`/api/production/teams/${v.team}/members`, { method: 'POST', key: newKey(), body: v }); toast('Đã phân bổ'); render(); } catch (err) { toast(err.message, true); } });
   const end = (t, m) => async () => { try { await api(`/api/production/teams/${t.id}/members/${m.id}/end`, { method: 'POST', key: newKey(), body: {} }); toast('Đã kết thúc phân bổ'); render(); } catch (err) { toast(err.message, true); } };
-  return h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Nhân sự theo tổ'), h('span', { class: 'muted small' }, 'Tổ thuộc xưởng; công đoạn là bước kỹ thuật, không đồng nhất với tổ')),
-    can ? f : null,
-    h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Xưởng', 'Tổ', 'Tổ trưởng', 'Thành viên đang hiệu lực', 'Đã kết thúc'].map(x => h('th', { scope: 'col' }, x)))),
-      h('tbody', {}, teams.map(t => h('tr', {}, h('td', { 'data-label': 'Xưởng' }, `${t.workshop_code} · ${t.workshop_name}`), h('td', { 'data-label': 'Tổ' }, h('strong', {}, `${t.code} · ${t.name}`)), h('td', { 'data-label': 'Tổ trưởng' }, t.leader_name || '—'),
-        h('td', { 'data-label': 'Đang hiệu lực' }, h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px' }, t.members.filter(m => m.active).map(m => h('span', { class: 'chip', style: 'display:inline-flex;align-items:center;gap:6px' }, m.full_name, can ? h('button', { class: 'btn link', type: 'button', style: 'height:auto;padding:0', title: 'Kết thúc phân bổ', onclick: end(t, m) }, '×') : null)))),
-        h('td', { class: 'muted small', 'data-label': 'Đã kết thúc' }, t.members.filter(m => !m.active).map(m => `${m.full_name} (đến ${m.valid_to})`).join(', ') || '—')))))));
+  const setNorm = (t, st) => async (e) => {
+    const v = Number(e.target.value); if (!(v > 0)) return;
+    try { await api(`/api/production/teams/${t.id}/norms`, { method: 'POST', key: newKey(), body: { stage_id: st.id, qty_per_shift: v } }); toast(`Đã lưu định mức ${st.name}: ${v.toLocaleString('vi-VN')}/ca`); } catch (err) { toast(err.message, true); }
+  };
+  const PG = Object.fromEntries(ENUMS.product_group);
+  return [...teams.filter(t => !t.parent_id).map(t => {
+    const subs = teams.filter(x => x.parent_id === t.id);
+    return h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, `${t.name}`), h('span', { class: 'muted small' }, `Mã ${t.code} · quy trình ${PG[t.product_group] || t.product_group || '—'} · quản lý ${t.leader_name || '—'}${subs.length ? ' · tổ: ' + subs.map(x => x.name).join(', ') : ''}`)),
+      h('div', { class: 'grp-grid' },
+        h('div', {}, h('h3', {}, 'Nhân viên'), h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px' },
+          [t, ...subs].flatMap(x => x.members.filter(m => m.active).map(m => h('span', { class: 'chip', style: 'display:inline-flex;align-items:center;gap:6px' }, m.full_name + (x.parent_id ? ` (${x.name})` : ''),
+            can ? h('button', { class: 'btn link', type: 'button', style: 'height:auto;padding:0', title: 'Kết thúc phân bổ', onclick: end(x, m) }, '×') : null)))),
+          h('p', { class: 'muted small' }, 'Đã kết thúc: ' + ([t, ...subs].flatMap(x => x.members.filter(m => !m.active).map(m => `${m.full_name} (đến ${dmyVi(m.valid_to)})`)).join(', ') || '—'))),
+        h('div', {}, h('h3', {}, 'Máy móc'), t.machines.length ? h('ul', { class: 'plain' }, t.machines.map(x => h('li', {}, `${x.code} · ${x.name}`))) : h('p', { class: 'muted small' }, 'Chưa khai báo (thêm ở danh mục Máy móc).')),
+        h('div', {}, h('h3', {}, 'Công đoạn và định mức năng suất (sản lượng / ca)'),
+          h('table', { class: 'mini' }, h('tbody', {}, t.stages.map(st => { const n = t.norms.find(x => x.stage_id === st.id);
+            return h('tr', {}, h('td', {}, `${st.seq}. ${st.name}${st.is_final ? ' (cuối)' : ''}`), h('td', { class: 'num' }, can ? h('input', { type: 'number', min: 1, step: 'any', value: n ? n.qty_per_shift : '', placeholder: '—', style: 'width:110px;height:30px', 'aria-label': 'Định mức ' + st.name, onchange: setNorm(t, st) }) : (n ? n.qty_per_shift.toLocaleString('vi-VN') : '—'))); }))))));
+  }), can ? h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Phân bổ nhân viên vào nhóm / tổ'), h('span', { class: 'muted small' }, 'Một nhân viên có thể thuộc nhiều nhóm và làm nhiều công đoạn; công đoạn cụ thể giao trong Phân công sản xuất')), f) : null];
 }
+const dmyVi = (d) => d ? d.split('-').reverse().join('/') : '';
 
 // ---------- Tài khoản & phân quyền ----------
 async function pageUsers(root) {
