@@ -163,3 +163,23 @@ table.cal thead th{background:#F7F9FC;color:var(--navy)}
 table.cal tbody th{white-space:nowrap;background:#FAFBFC;width:90px}
 .calitem{background:#EEF4FF;border-left:3px solid var(--blue);border-radius:4px;padding:4px 6px;margin-bottom:4px}
 .calitem.bad{background:#FDECEC;border-left-color:var(--red)}
+/* Bộ chọn ngày tiếng Việt */
+.vd{position:relative;display:flex;align-items:center}
+.vd input{width:100%;padding-right:36px}
+.vd input.vd-bad{border-color:var(--red)}
+.vd-btn{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:28px;height:28px;border:none;background:none;color:var(--muted);cursor:pointer;border-radius:4px;display:flex;align-items:center;justify-content:center}
+.vd-btn:hover{background:#EEF1F4;color:var(--navy)}
+.vd-pop{position:absolute;z-index:200;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 10px 30px rgba(8,44,70,.18);padding:10px;width:280px;font-size:13px}
+.vd-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.vd-head strong{color:var(--navy);font-size:14px}
+.vd-head button{width:30px;height:30px;border:1px solid var(--line);background:#fff;border-radius:6px;cursor:pointer;font-size:16px}
+.vd-days{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;text-align:center}
+.vd-days .wd{font-size:11.5px;color:var(--muted);padding:4px 0;font-weight:600}
+.vd-days button,.vd-months button{height:32px;border:none;background:none;border-radius:6px;cursor:pointer;font:inherit;color:var(--text)}
+.vd-days button:hover,.vd-months button:hover{background:#EEF4FF}
+.vd-days button:disabled{color:#C3CAD4;cursor:not-allowed}
+.vd-months{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+.vd-days button.today,.vd-months button.today{box-shadow:inset 0 0 0 1px var(--blue)}
+.vd-days button.on,.vd-months button.on{background:var(--blue);color:#fff;font-weight:600}
+.vd-foot{display:flex;justify-content:space-between;margin-top:8px;border-top:1px solid #EEF1F4;padding-top:8px}
+.vd-foot button{border:none;background:none;color:var(--blue);cursor:pointer;font:inherit;padding:4px 6px}

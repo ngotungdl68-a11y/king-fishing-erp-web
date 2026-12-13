@@ -286,7 +286,7 @@ async function pagePlans(root) {
   put(root,
     canDo('submit') ? h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Lập kế hoạch sản xuất'), h('span', { class: 'muted small' }, 'Cần sản xuất = nhu cầu − tồn thành phẩm khả dụng − lượng đang sản xuất. SKU ngừng hoặc đang xả tồn không nhập lại thì không được đề xuất bổ sung.')), form) : null,
     plans.length ? plans.map(p => h('section', { class: 'card' },
-      h('div', { class: 'card-head' }, h('h2', {}, `${p.code} · Kỳ ${p.period}`), h('span', { class: 'pill ' + (p.status === 'da_duyet' ? 'ok' : 'p1') }, P_ST[p.status] || p.status),
+      h('div', { class: 'card-head' }, h('h2', {}, `${p.code} · Kỳ ${viPeriod(p.period)}`), h('span', { class: 'pill ' + (p.status === 'da_duyet' ? 'ok' : 'p1') }, P_ST[p.status] || p.status),
         h('div', { class: 'actions' },
           p.status === 'nhap' && canDo('submit') ? h('button', { class: 'btn', type: 'button', onclick: doPlan(p, 'submit') }, 'Gửi duyệt') : null,
           p.status === 'cho_duyet' && canDo('approve') && p.created_by !== state.me.user.id ? [h('button', { class: 'btn primary', type: 'button', onclick: doPlan(p, 'approve') }, 'Duyệt'), h('button', { class: 'btn danger', type: 'button', onclick: doPlan(p, 'reject') }, 'Từ chối')] : null,
@@ -673,7 +673,7 @@ async function pageStats(root) {
       .map(([l, v]) => h('div', { class: 'kpi' }, h('span', { class: 'muted small' }, l), h('b', { style: 'font-size:20px' }, v))))),
     h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, `Thống kê theo ${BY[d.by].toLowerCase()}`), h('span', { class: 'muted small' }, 'Từ báo cáo sản lượng; chỉ công đoạn cuối là thành phẩm; bấm mã lệnh để mở chứng từ nguồn')),
       d.rows.length ? h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Kỳ', BY[d.by], 'ĐVT', 'Thực hiện', 'Đạt QC (cuối)', 'Lỗi', 'Tỷ lệ lỗi', 'Làm lại', 'Năng suất / người-ngày', 'Số báo cáo', 'Lệnh nguồn'].map(x => h('th', { scope: 'col' }, x)))),
-        h('tbody', {}, d.rows.map(r => h('tr', {}, h('td', { 'data-label': 'Kỳ' }, r.period), h('td', { 'data-label': BY[d.by] }, `${r.key} · ${r.label}`),
+        h('tbody', {}, d.rows.map(r => h('tr', {}, h('td', { 'data-label': 'Kỳ' }, viPeriod(r.period)), h('td', { 'data-label': BY[d.by] }, `${r.key} · ${r.label}`),
           h('td', { 'data-label': 'ĐVT' }, r.mixed_units ? h('span', { class: 'risk nguy_co', title: 'Nhóm có nhiều đơn vị tính; không cộng chung' }, r.units.join(' + ')) : r.units.join('')),
           h('td', { class: 'num', 'data-label': 'Thực hiện' }, nf(r.qty_done)), h('td', { class: 'num', 'data-label': 'Đạt QC' }, nf(r.qc_pass_final)), h('td', { class: 'num', 'data-label': 'Lỗi' }, nf(r.defect)),
           h('td', { class: 'num', 'data-label': 'Tỷ lệ lỗi' }, r.defect_rate == null ? '—' : r.defect_rate.toLocaleString('vi-VN') + '%'), h('td', { class: 'num', 'data-label': 'Làm lại' }, nf(r.rework)),
@@ -692,7 +692,7 @@ async function pageApprovalsAll(root) {
   const all = await api('/api/production/orders?pageSize=100&tab=cho_quyet_toan');
   const rows = [
     ...ord.items.filter(o => o.status === 'cho_duyet').map(o => ['Lệnh sản xuất', o.code, `${o.sku_name} · ${nf(o.plan_qty)} ${o.unit}`, () => orderPanel(o.id)]),
-    ...plans.filter(p => p.status === 'cho_duyet').map(p => ['Kế hoạch', p.code, `Kỳ ${p.period} · ${p.lines.length} dòng`, () => { location.hash = '#/ke-hoach'; }]),
+    ...plans.filter(p => p.status === 'cho_duyet').map(p => ['Kế hoạch', p.code, `Kỳ ${viPeriod(p.period)} · ${p.lines.length} dòng`, () => { location.hash = '#/ke-hoach'; }]),
     ...all.items.map(o => ['Quyết toán', o.code, o.sku_name, () => orderPanel(o.id)])];
   put(holder, section('Sản xuất chờ duyệt', ['Loại', 'Số', 'Nội dung', ''], rows.map(([a, b, c, go]) => [a, b, c, h('button', { class: 'btn', type: 'button', onclick: go }, 'Mở')])));
 }
