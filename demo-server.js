@@ -2378,10 +2378,11 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             if (mgr && !db.prepare("SELECT 1 FROM users WHERE id = ? AND active = 1").get(mgr)) throw new Denied(400, "BAD_USER", at + "Ng\u01B0\u1EDDi qu\u1EA3n l\xFD kh\xF4ng h\u1EE3p l\u1EC7.");
             const demand = purpose === "thu_nghiem" ? Math.max(0, Number(l.demand_qty) || 0) : Number(l.demand_qty);
             if (purpose !== "thu_nghiem" && !(demand > 0)) throw new Denied(400, "BAD_QTY", at + "S\u1ED1 l\u01B0\u1EE3ng c\u1EA7n \u0111\xE1p \u1EE9ng ph\u1EA3i l\u1EDBn h\u01A1n 0.");
+            if (purpose === "thu_nghiem" && (l.decided_qty === void 0 || l.decided_qty === null || l.decided_qty === "") && demand > 0) l.decided_qty = demand;
             const av = availability(sku.id, l.due_date || null), pr = propose(purpose, demand, av);
             const hasDec = l.decided_qty !== void 0 && l.decided_qty !== null && l.decided_qty !== "";
             const decided = hasDec ? Number(l.decided_qty) : pr.proposed;
-            if (!(decided >= 0) || purpose === "thu_nghiem" && !(decided > 0)) throw new Denied(400, "BAD_DECISION", at + (purpose === "thu_nghiem" ? "S\u1EA3n xu\u1EA5t th\u1EED nghi\u1EC7m: nh\u1EADp tr\u1EF1c ti\u1EBFp s\u1ED1 l\u01B0\u1EE3ng quy\u1EBFt \u0111\u1ECBnh s\u1EA3n xu\u1EA5t." : "S\u1ED1 l\u01B0\u1EE3ng quy\u1EBFt \u0111\u1ECBnh kh\xF4ng h\u1EE3p l\u1EC7."));
+            if (!(decided >= 0) || purpose === "thu_nghiem" && !(decided > 0)) throw new Denied(400, "BAD_DECISION", at + (purpose === "thu_nghiem" ? "S\u1EA3n xu\u1EA5t th\u1EED nghi\u1EC7m: nh\u1EADp s\u1ED1 l\u01B0\u1EE3ng s\u1EA3n xu\u1EA5t th\u1EED nghi\u1EC7m (l\u1EDBn h\u01A1n 0)." : "S\u1ED1 l\u01B0\u1EE3ng quy\u1EBFt \u0111\u1ECBnh kh\xF4ng h\u1EE3p l\u1EC7."));
             const dnote = String(l.decision_note || "").trim();
             if (purpose !== "thu_nghiem" && decided !== pr.proposed && !dnote) throw new Denied(400, "DECISION_REASON_REQUIRED", `${at}S\u1ED1 quy\u1EBFt \u0111\u1ECBnh (${decided}) kh\xE1c s\u1ED1 \u0111\u1EC1 xu\u1EA5t (${pr.proposed}): ghi l\xFD do.`);
             db.prepare(`INSERT INTO plan_lines (plan_id, sku_id, workshop_id, team_id, demand_qty, available_qty, wip_qty, need_qty, due_date, source, manager_id, start_date, note, alloc_stock, alloc_wip, decided_qty, decision_note, decided_by)

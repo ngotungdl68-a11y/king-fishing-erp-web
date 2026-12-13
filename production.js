@@ -312,7 +312,8 @@ async function pagePlans(root) {
     const out = { brand: h('b', {}, '—'), av: h('b', {}, '—'), wip: h('b', {}, '—'), prop: h('b', { class: 'need' }, '—'), explain: h('div', { class: 'small muted plan-explain' }), warn: h('div', { class: 'small', style: 'color:var(--red)' }), hint: h('div', { class: 'small' }) };
     const noteWrap = field('Lý do quyết định khác đề xuất', dnote);
     const showNote = () => { const isTrial = purpose.value === 'thu_nghiem'; noteWrap.hidden = isTrial || !last || decided.value === '' || Number(decided.value) === last.proposed; };
-    const demandWrap = field('Số lượng cần đáp ứng', demand);
+    const demandLbl = h('span', {}, 'Số lượng cần đáp ứng');
+    const demandWrap = h('label', {}, demandLbl, demand);
     const fillSku = () => {
       const g = m.teams.find(t => String(t.id) === grp.value);
       sku.replaceChildren(...m.skus.filter(k => !g || k.product_group === g.product_group).map(k => h('option', { value: k.id }, `${k.code} · ${k.name}`)));
@@ -323,15 +324,19 @@ async function pagePlans(root) {
     let tmr;
     const preview = () => { clearTimeout(tmr); tmr = setTimeout(async () => {
       if (!sku.value) return;
+      // Thử nghiệm: nhân viên nhập luôn số lượng sản xuất thử; số này chuyển thẳng thành số quyết định (không trừ tồn/đang SX)
       const isTrial = purpose.value === 'thu_nghiem';
-      demandWrap.hidden = isTrial; demand.required = !isTrial; decided.required = isTrial;
+      demandLbl.textContent = isTrial ? 'Số lượng sản xuất thử nghiệm' : 'Số lượng cần đáp ứng';
+      demand.required = true; decided.required = isTrial;
+      if (isTrial && !decidedTouched) decided.value = demand.value;
       try {
         const p = last = await api(`/api/production/plans/preview?sku_id=${sku.value}&purpose=${purpose.value}&demand=${Number(demand.value) || 0}&due_date=${row.querySelector('input[name=due_date]').value || ''}`);
         const u = p.unit;
-        out.brand.textContent = p.brand_name || '—'; out.av.textContent = `${nf(p.available)} ${u}`; out.wip.textContent = `${nf(p.wip)} ${u}`;
+        out.brand.textContent = p.brand_name || '—';
+        out.av.textContent = isTrial ? 'Không áp dụng' : `${nf(p.available)} ${u}`; out.wip.textContent = isTrial ? 'Không áp dụng' : `${nf(p.wip)} ${u}`;
         out.prop.textContent = isTrial ? 'Không áp dụng' : demand.value ? `${nf(p.proposed)} ${u}` : 'Nhập số cần đáp ứng';
         if (!decidedTouched && !isTrial) decided.value = demand.value ? p.proposed : '';
-        out.explain.textContent = isTrial ? 'Sản xuất thử nghiệm: nhập trực tiếp số lượng quyết định sản xuất; không dùng tồn kho hay sản lượng đang sản xuất.'
+        out.explain.textContent = isTrial ? `Sản xuất thử nghiệm: số lượng nhập (${nf(Number(demand.value) || 0)} ${u}) được đưa thẳng vào "Số lượng quyết định sản xuất"; không trừ tồn kho hay hàng đang sản xuất. Quản lý có thể sửa số quyết định nếu cần.`
           : demand.value ? `Đề xuất = MAX(0, ${nf(p.demand)} − ${nf(p.available)} − ${nf(p.wip)}) = ${nf(p.proposed)} ${u}.` + (p.proposed === 0 ? ` Tồn và hàng đang sản xuất đã đáp ứng đủ (dư ${nf(p.surplus)} ${u}).` : '') + ' Đề xuất chỉ để hỗ trợ; số quyết định được duyệt mới là căn cứ phát hành lệnh.'
           : 'Đề xuất = MAX(0, cần đáp ứng − tồn kho khả dụng − đang sản xuất chưa phân bổ đúng hạn).';
         out.hint.replaceChildren(...(p.suggest_demand != null ? [h('span', { class: 'muted' }, `Gợi ý theo tồn kho an toàn (${nf(p.safety_stock)} ${u}): cần đáp ứng ${nf(p.suggest_demand)} ${u}. `),
@@ -392,7 +397,7 @@ async function pagePlans(root) {
         h('div', { class: 'scroll' }, h('table', { class: 'cards plan-table' }, h('thead', {}, h('tr', {}, head.map((x, i) => h('th', { scope: 'col', class: i === 3 ? 'c-in' : [4, 5, 6].includes(i) ? 'c-auto' : i === 7 ? 'c-dec' : '' }, x)))),
           h('tbody', {}, p.lines.map(l => {
             const dec = approving ? (decInputs[l.id] = h('input', { type: 'number', min: 0, value: l.decided_qty, style: 'width:110px;height:30px', 'aria-label': 'Số quyết định' })) : h('strong', {}, nf(l.decided_qty));
-            return h('tr', {}, [l.team_name || '—', `${l.sku_code} · ${l.sku_name}`, l.purpose_label, l.purpose === 'thu_nghiem' ? '—' : `${nf(l.demand_qty)} ${l.unit}`, nf(l.available_qty), nf(l.wip_qty), nf(l.need_qty),
+            return h('tr', {}, [l.team_name || '—', `${l.sku_code} · ${l.sku_name}`, l.purpose_label, `${nf(l.purpose === 'thu_nghiem' ? (l.demand_qty || l.decided_qty) : l.demand_qty)} ${l.unit}`, ...(l.purpose === 'thu_nghiem' ? ['—', '—', '—'] : [nf(l.available_qty), nf(l.wip_qty), nf(l.need_qty)]),
               h('div', {}, dec, l.decision_note ? h('div', { class: 'muted small' }, l.decision_note) : null), dmy(l.due_date), l.manager_name || '—', l.order_code || '—',
               canDo('submit') && !l.order_code ? h('button', { class: 'btn', type: 'button', onclick: () => adjustPanel('plan_line', l.id, `${p.code} · ${l.sku_code}`) }, 'Điều chỉnh') : '']
               .map((c, i) => h('td', { 'data-label': head[i], class: ([3, 4, 5, 6, 7].includes(i) ? 'num ' : '') + (i === 3 ? 'c-in' : [4, 5, 6].includes(i) ? 'c-auto' : i === 7 ? 'c-dec' : '') }, c)));
