@@ -486,6 +486,14 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
         for (const [c, d] of [["function", "TEXT NOT NULL DEFAULT 'vat_tu'"], ["location", "TEXT"], ["owner", "TEXT"], ["keeper_id", "INTEGER"]]) addColumn(db, "warehouses", c, d);
         for (const [c, d] of [["manager_id", "INTEGER"], ["start_date", "TEXT"], ["note", "TEXT"]]) addColumn(db, "plan_lines", c, d);
         for (const [c, d] of [["alloc_stock", "REAL NOT NULL DEFAULT 0"], ["alloc_wip", "REAL NOT NULL DEFAULT 0"]]) addColumn(db, "plan_lines", c, d);
+        for (const [c, d] of [["decided_qty", "REAL"], ["decision_note", "TEXT"], ["decided_by", "INTEGER"], ["customer_id", "INTEGER"]]) addColumn(db, "plan_lines", c, d);
+        addColumn(db, "skus", "safety_stock", "REAL NOT NULL DEFAULT 0");
+        addColumn(db, "production_orders", "parent_order_id", "INTEGER");
+        db.exec(`CREATE TABLE IF NOT EXISTS qty_adjustments (
+    id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, target_type TEXT NOT NULL CHECK (target_type IN ('order','plan_line')), target_id INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('tang','giam','bo_sung_lenh','doi_han','huy_con_lai')), qty REAL, new_due TEXT, reason TEXT NOT NULL,
+    before_json TEXT NOT NULL, checks_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'cho_duyet' CHECK (status IN ('cho_duyet','da_duyet','tu_choi')),
+    created_by INTEGER NOT NULL, created_at TEXT NOT NULL, decided_by INTEGER, decided_at TEXT, decision_note TEXT, result_json TEXT)`);
         addColumn(db, "material_requests", "receiver_id", "INTEGER");
         return db;
       }
@@ -873,6 +881,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
         order(S.RS6, X01, 9e3, -12, 1, "cho_quyet_toan", 9e3, 9e3);
         order(S.PN08, X01, 4500, 0, 10, "da_cap_vat_tu", 0, 0);
         order(S.YG8, X01, 8500, -5, 7, "dang_san_xuat", 3900, 0, { waiting: 600 });
+        for (const [c, q] of [["THEO-RS-06", 6e3], ["THEO-YG-08", 5e3], ["TRUC-18", 300], ["PHAO-NANO-08", 3e3]]) db.prepare("UPDATE skus SET safety_stock = ? WHERE code = ?").run(q, c);
         const ords = db.prepare("SELECT * FROM production_orders").all();
         const byCode = (i) => ords[i - 1];
         const stage = (g, c) => db.prepare("SELECT id FROM stages WHERE product_group = ? AND code = ?").get(g, c).id;
@@ -1739,6 +1748,22 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             throw e;
           }
         });
+        app.patch("/api/products/skus/:id", need("manage_catalog"), (req, res) => {
+          const k = db.prepare("SELECT * FROM skus WHERE id = ?").get(req.params.id);
+          if (!k) return res.status(404).json({ error: "Kh\xF4ng t\xECm th\u1EA5y SKU." });
+          const b = req.body || {}, v = {};
+          if ("safety_stock" in b) {
+            const x = Number(b.safety_stock);
+            if (!(x >= 0)) return res.status(400).json({ error: "T\u1ED3n kho an to\xE0n ph\u1EA3i l\xE0 s\u1ED1 kh\xF4ng \xE2m." });
+            v.safety_stock = x;
+          }
+          if ("no_restock" in b) v.no_restock = b.no_restock ? 1 : 0;
+          const cols = Object.keys(v);
+          if (!cols.length) return res.json({ ok: true });
+          db.prepare(`UPDATE skus SET ${cols.map((c) => c + " = ?").join(", ")} WHERE id = ?`).run(...cols.map((c) => v[c]), k.id);
+          audit(db, { user: req.ctx.user, action: "sua_thong_so_sku", objectType: "skus", objectCode: k.code, changes: Object.fromEntries(cols.map((c) => [c, [k[c], v[c]]])), ip: req.ip });
+          res.json({ ok: true });
+        });
         app.get("/api/products/skus/:id/boms", need("view"), (req, res) => {
           const boms = db.prepare(`SELECT b.*, u.full_name AS created_by_name, a.full_name AS approved_by_name FROM boms b JOIN users u ON u.id = b.created_by LEFT JOIN users a ON a.id = b.approved_by WHERE b.sku_id = ? ORDER BY b.version DESC`).all(req.params.id);
           const items = boms.length ? db.prepare(`SELECT i.*, m.code AS material_code, m.name AS material_name, m.unit, m.unit_price FROM bom_items i JOIN materials m ON m.id = i.material_id WHERE i.bom_id IN (${boms.map((b) => b.id).join(",")})`).all() : [];
@@ -1879,7 +1904,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
         ${req.ctx.workshopId ? "AND t.workshop_id = " + Number(req.ctx.workshopId) : ""} ${req.ctx.teamId ? `AND (t.id = ${Number(req.ctx.teamId)} OR t.parent_id = ${Number(req.ctx.teamId)})` : ""} ORDER BY COALESCE(p.code, t.code), t.parent_id IS NOT NULL, t.code`).all(),
             machines: db.prepare("SELECT id, code, name, team_id FROM machines WHERE active = 1 ORDER BY code").all(),
             norms: db.prepare("SELECT team_id, stage_id, qty_per_shift FROM stage_norms").all(),
-            purposes: ["\u0110\u01A1n h\xE0ng", "OEM", "D\u1EF1 b\xE1o", "T\u1ED3n an to\xE0n", "H\xE0ng m\u1EABu", "Thay th\u1EBF / b\u1EA3o h\xE0nh"],
+            purposes: { kinh_doanh: "S\u1EA3n xu\u1EA5t h\xE0ng kinh doanh", don_hang: "S\u1EA3n xu\u1EA5t theo \u0111\u01A1n \u0111\u1EB7t h\xE0ng", oem: "S\u1EA3n xu\u1EA5t gia c\xF4ng OEM", thu_nghiem: "S\u1EA3n xu\u1EA5t th\u1EED nghi\u1EC7m" },
             warehouses: db.prepare("SELECT id, code, name, workshop_id FROM warehouses WHERE active = 1 ORDER BY code").all(),
             wipQc: W.QC_LABEL,
             myTeams: myTeams(req.ctx.user.id)
@@ -2015,7 +2040,17 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             wip: db.prepare(`SELECT l.*, s.name AS stage_name, t.name AS team_name, u.full_name AS holder_name FROM wip_lots l JOIN stages s ON s.id = l.stage_id LEFT JOIN teams t ON t.id = l.team_id
         LEFT JOIN users u ON u.id = l.holder_id WHERE l.order_id = ? AND l.status = 'ton' ORDER BY s.seq, l.id`).all(o.id).map((l) => stripSensitive(req.ctx, l)),
             history: db.prepare(`SELECT at, username, action, changes, reason FROM audit_log WHERE object_type = 'production_order' AND object_code = ? ORDER BY id DESC LIMIT 50`).all(o.code),
-            actions: allowedActions(req.ctx, o, d)
+            actions: allowedActions(req.ctx, o, d),
+            adjustments: db.prepare(`SELECT a.*, u.full_name AS created_by_name, x.full_name AS decided_by_name FROM qty_adjustments a JOIN users u ON u.id = a.created_by LEFT JOIN users x ON x.id = a.decided_by
+        WHERE a.target_type = 'order' AND a.target_id = ? ORDER BY a.id DESC`).all(o.id).map((a) => ({
+              ...a,
+              kind_label: ADJ_KIND[a.kind],
+              checks: JSON.parse(a.checks_json),
+              result: a.result_json ? JSON.parse(a.result_json) : null,
+              can_decide: a.status === "cho_duyet" && can(req.ctx, "approve") && a.created_by !== req.ctx.user.id
+            })),
+            children: db.prepare("SELECT id, code, plan_qty, status FROM production_orders WHERE parent_order_id = ?").all(o.id).map((x) => ({ ...x, status_label: C.STATUS[x.status] })),
+            parent: o.parent_order_id ? db.prepare("SELECT id, code FROM production_orders WHERE id = ?").get(o.parent_order_id) : null
           });
         });
         function createOrder(ctx, b, ip) {
@@ -2119,6 +2154,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           if (["dang_san_xuat", "cho_qc", "cho_nhap_kho"].includes(o.status) && d.can_request_import > 0 && can(ctx, "submit")) a.push("request_import");
           if (o.status === "cho_quyet_toan" && can(ctx, "submit")) a.push("settle");
           if (o.status === "hoan_thanh" && (can(ctx, "submit") || can(ctx, "approve"))) a.push("close");
+          if (ADJ_ORDER_OPEN.includes(o.status) && can(ctx, "submit")) a.push("adjust");
           return a;
         }
         function doAction(ctx, id, action, b, ip) {
@@ -2238,46 +2274,78 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
       FROM plan_lines l JOIN skus k ON k.id = l.sku_id LEFT JOIN brands b ON b.id = k.brand_id LEFT JOIN users mg ON mg.id = l.manager_id
       JOIN workshops w ON w.id = l.workshop_id LEFT JOIN teams tm ON tm.id = l.team_id LEFT JOIN production_orders o ON o.id = l.order_id WHERE ${w.length ? w.join(" AND ") : "1=1"} ORDER BY l.id`).all(...prm);
           const scoped = !!(req.ctx.workshopId || req.query.team);
-          res.json(plans.map((p) => ({ ...p, lines: lines.filter((l) => l.plan_id === p.id) })).filter((p) => p.lines.length || !scoped));
+          res.json(plans.map((p) => ({ ...p, lines: lines.filter((l) => l.plan_id === p.id).map((l) => ({ ...l, purpose: purposeOf(l.source), purpose_label: PURPOSES[purposeOf(l.source)], decided_qty: l.decided_qty ?? l.need_qty })) })).filter((p) => p.lines.length || !scoped));
         });
-        function availability(skuId, dueDate) {
-          const fg = db.prepare(`SELECT COALESCE(SUM(f.received_qty), 0) v FROM fg_receipts f JOIN production_orders o ON o.id = f.order_id WHERE o.sku_id = ? AND f.status IN ('da_nhap','nhap_thieu','nhap_mot_phan') AND o.order_type = 'noi_bo'`).get(skuId).v;
-          const open = db.prepare(`SELECT * FROM production_orders WHERE sku_id = ? AND order_type = 'noi_bo' AND plan_line_id IS NULL AND status NOT IN ('hoan_thanh','da_dong','huy')`).all(skuId).filter((o) => !dueDate || !o.due_date || o.due_date <= dueDate);
+        const PURPOSES = { kinh_doanh: "S\u1EA3n xu\u1EA5t h\xE0ng kinh doanh", don_hang: "S\u1EA3n xu\u1EA5t theo \u0111\u01A1n \u0111\u1EB7t h\xE0ng", oem: "S\u1EA3n xu\u1EA5t gia c\xF4ng OEM", thu_nghiem: "S\u1EA3n xu\u1EA5t th\u1EED nghi\u1EC7m" };
+        const purposeOf = (v) => PURPOSES[v] ? v : { "\u0110\u01A1n h\xE0ng": "don_hang", "OEM": "oem", "D\u1EF1 b\xE1o": "kinh_doanh", "T\u1ED3n an to\xE0n": "kinh_doanh", "H\xE0ng m\u1EABu": "thu_nghiem", "Thay th\u1EBF / b\u1EA3o h\xE0nh": "don_hang" }[v] || "don_hang";
+        const r3 = (x) => Math.round(x * 1e3) / 1e3;
+        function availability(skuId, dueDate, opt = {}) {
+          const stockRows = db.prepare(`SELECT wh.code AS warehouse_code, wh.name AS warehouse_name, COALESCE(SUM(f.received_qty), 0) qty FROM fg_receipts f JOIN production_orders o ON o.id = f.order_id
+      JOIN warehouses wh ON wh.id = f.warehouse_id WHERE o.sku_id = ? AND f.status IN ('da_nhap','nhap_thieu','nhap_mot_phan') AND o.order_type = 'noi_bo' GROUP BY wh.id`).all(skuId);
+          const fg = stockRows.reduce((a, r) => a + r.qty, 0);
+          const open = db.prepare(`SELECT * FROM production_orders WHERE sku_id = ? AND order_type = 'noi_bo' AND plan_line_id IS NULL AND status NOT IN ('nhap','cho_duyet','hoan_thanh','da_dong','huy')`).all(skuId);
           const mm = C.metricsMap(db, open.map((o) => o.id));
           let wip = 0;
+          const orders = [];
           for (const o of open) {
             const d = C.derive(o, mm[o.id]);
-            if (!d.risk) {
-              wip += d.missing_qc;
-              continue;
+            const elapsed = Math.max(1, C.days(o.start_date || o.created_at.slice(0, 10), C.today()) + 1), rate = mm[o.id].qc_pass / elapsed;
+            const eta = d.missing_qc <= 0 ? C.today() : rate > 0 ? new Date(Date.now() + Math.ceil(d.missing_qc / rate) * 864e5).toISOString().slice(0, 10) : null;
+            const inTime = !dueDate || (o.due_date ? o.due_date <= dueDate : eta && eta <= dueDate);
+            let counted = 0, why = "";
+            if (!inTime) why = "H\u1EA1n l\u1EC7nh sau h\u1EA1n c\u1EA7n";
+            else if (d.risk === "qua_han") why = "L\u1EC7nh \u0111\xE3 qu\xE1 h\u1EA1n";
+            else {
+              counted = d.risk ? Math.min(d.missing_qc, Math.floor(rate * (Math.max(0, d.days_left) + 1))) : d.missing_qc;
+              why = d.risk ? "Ch\u1EC9 t\xEDnh ph\u1EA7n d\u1EF1 ki\u1EBFn k\u1ECBp h\u1EA1n" : "D\u1EF1 ki\u1EBFn \u0111\xFAng h\u1EA1n";
             }
-            if (d.risk === "qua_han") continue;
-            const elapsed = Math.max(1, C.days(o.start_date || o.created_at.slice(0, 10), C.today()) + 1);
-            wip += Math.min(d.missing_qc, Math.floor(mm[o.id].qc_pass / elapsed * (Math.max(0, d.days_left) + 1)));
+            counted += d.waiting_import;
+            wip += counted;
+            orders.push({ code: o.code, plan_qty: o.plan_qty, qc_pass: mm[o.id].qc_pass, imported: mm[o.id].imported, missing_qc: d.missing_qc, waiting_import: d.waiting_import, due_date: o.due_date, eta, counted, note: why });
           }
-          const used = db.prepare(`SELECT COALESCE(SUM(l.alloc_stock), 0) st, COALESCE(SUM(l.alloc_wip), 0) wp FROM plan_lines l JOIN production_plans p ON p.id = l.plan_id
-      LEFT JOIN production_orders o ON o.id = l.order_id
-      WHERE l.sku_id = ? AND p.status IN ('nhap','cho_duyet','da_duyet') AND (l.order_id IS NULL OR o.status NOT IN ('hoan_thanh','da_dong','huy'))`).get(skuId);
-          return { available: Math.max(0, fg - used.st), wip: Math.max(0, wip - used.wp), total_stock: fg, total_wip: wip, reserved_stock: used.st, reserved_wip: used.wp };
+          const used = db.prepare(`SELECT l.id, p.code AS plan_code, l.alloc_stock, l.alloc_wip, pr.code AS order_code FROM plan_lines l JOIN production_plans p ON p.id = l.plan_id
+      LEFT JOIN production_orders pr ON pr.id = l.order_id
+      WHERE l.sku_id = ? AND p.status IN ('nhap','cho_duyet','da_duyet') AND (l.order_id IS NULL OR pr.status NOT IN ('hoan_thanh','da_dong','huy')) AND (l.alloc_stock > 0 OR l.alloc_wip > 0) ${opt.excludeLine ? "AND l.id != " + Number(opt.excludeLine) : ""}`).all(skuId);
+          const rs = used.reduce((a, u) => a + u.alloc_stock, 0), rw = used.reduce((a, u) => a + u.alloc_wip, 0);
+          return {
+            available: r3(Math.max(0, fg - rs)),
+            wip: r3(Math.max(0, wip - rw)),
+            total_stock: r3(fg),
+            total_wip: r3(wip),
+            reserved_stock: r3(rs),
+            reserved_wip: r3(rw),
+            detail: { stock: stockRows, orders, reserved: used }
+          };
+        }
+        function propose(purpose, demand, av) {
+          if (purpose === "thu_nghiem") return { from_stock: 0, from_wip: 0, proposed: 0 };
+          const fs = Math.min(demand, av.available), fw = Math.min(demand - fs, av.wip);
+          return { from_stock: r3(fs), from_wip: r3(fw), proposed: r3(Math.max(0, demand - av.available - av.wip)) };
         }
         app.get("/api/production/plans/preview", need("view"), (req, res) => {
           const sku = db.prepare("SELECT k.*, b.name AS brand_name FROM skus k LEFT JOIN brands b ON b.id = k.brand_id WHERE k.id = ?").get(Number(req.query.sku_id));
           if (!sku) return res.status(400).json({ error: "SKU kh\xF4ng h\u1EE3p l\u1EC7." });
-          const av = availability(sku.id, req.query.due_date || null), demand = Number(req.query.demand) || 0;
-          const fromStock = Math.min(demand, av.available), fromWip = Math.min(demand - fromStock, av.wip);
+          const purpose = purposeOf(req.query.purpose || "don_hang"), av = availability(sku.id, req.query.due_date || null), demand = Math.max(0, Number(req.query.demand) || 0);
+          const pr = propose(purpose, demand, av);
+          const suggest = purpose === "kinh_doanh" && sku.safety_stock > 0 ? r3(Math.max(0, sku.safety_stock - av.available - av.wip) + Math.min(sku.safety_stock, av.available + av.wip)) : null;
           res.json({
             brand_name: sku.brand_name,
             unit: sku.unit,
             no_restock: !!sku.no_restock,
+            purpose,
+            safety_stock: sku.safety_stock || 0,
+            suggest_demand: suggest,
+            demand,
             available: av.available,
             wip: av.wip,
+            total_stock: av.total_stock,
+            total_wip: av.total_wip,
             reserved_stock: av.reserved_stock,
             reserved_wip: av.reserved_wip,
-            demand,
-            from_stock: fromStock,
-            from_wip: fromWip,
-            need: Math.max(0, demand - av.available - av.wip),
-            surplus: Math.max(0, av.available + av.wip - demand)
+            ...pr,
+            need: pr.proposed,
+            surplus: r3(Math.max(0, av.available + av.wip - demand)),
+            detail: av.detail
           });
         });
         app.post("/api/production/plans", need("submit"), idempotent((req) => {
@@ -2291,7 +2359,8 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             const sku = db.prepare("SELECT * FROM skus WHERE id = ?").get(l.sku_id);
             if (!sku) throw new Denied(400, "BAD_SKU", at + "SKU kh\xF4ng h\u1EE3p l\u1EC7.");
             if (!sku.active) throw new Denied(400, "SKU_STOPPED", `${at}SKU ${sku.code} \u0111\xE3 ng\u1EEBng, kh\xF4ng \u0111\u1EC1 xu\u1EA5t s\u1EA3n xu\u1EA5t.`);
-            if (sku.no_restock && (l.source || "\u0110\u01A1n h\xE0ng") !== "OEM") throw new Denied(409, "NO_RESTOCK", `${at}SKU ${sku.code} \u0111ang x\u1EA3 t\u1ED3n, kh\xF4ng nh\u1EADp l\u1EA1i: kh\xF4ng \u0111\u1EC1 xu\u1EA5t s\u1EA3n xu\u1EA5t b\u1ED5 sung.`);
+            const purpose = purposeOf(l.purpose || l.source);
+            if (sku.no_restock && purpose === "kinh_doanh") throw new Denied(409, "NO_RESTOCK", `${at}SKU ${sku.code} \u0111ang x\u1EA3 t\u1ED3n, kh\xF4ng nh\u1EADp l\u1EA1i: kh\xF4ng s\u1EA3n xu\u1EA5t b\u1ED5 sung h\xE0ng kinh doanh.`);
             const preTeam = Number(l.team_id) ? db.prepare("SELECT * FROM teams WHERE id = ?").get(Number(l.team_id)) : null;
             const sites = activeSites();
             const ws = Number(l.workshop_id) || preTeam && preTeam.workshop_id || req.ctx.workshopId || (sites.length === 1 ? sites[0].id : null);
@@ -2307,20 +2376,26 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             if (l.start_date && l.due_date && l.due_date < l.start_date) throw new Denied(400, "BAD_DATE", at + "H\u1EA1n ho\xE0n th\xE0nh ph\u1EA3i sau ng\xE0y b\u1EAFt \u0111\u1EA7u.");
             const mgr = Number(l.manager_id) || team && team.leader_id || null;
             if (mgr && !db.prepare("SELECT 1 FROM users WHERE id = ? AND active = 1").get(mgr)) throw new Denied(400, "BAD_USER", at + "Ng\u01B0\u1EDDi qu\u1EA3n l\xFD kh\xF4ng h\u1EE3p l\u1EC7.");
-            const demand = Number(l.demand_qty);
-            if (!(demand > 0)) throw new Denied(400, "BAD_QTY", at + "Nhu c\u1EA7u ph\u1EA3i l\u1EDBn h\u01A1n 0.");
-            const av = availability(sku.id, l.due_date || null);
-            const fromStock = Math.min(demand, av.available), fromWip = Math.min(demand - fromStock, av.wip);
-            db.prepare(`INSERT INTO plan_lines (plan_id, sku_id, workshop_id, team_id, demand_qty, available_qty, wip_qty, need_qty, due_date, source, manager_id, start_date, note, alloc_stock, alloc_wip) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(pid, sku.id, ws, team ? team.id : null, demand, av.available, av.wip, Math.max(0, demand - av.available - av.wip), l.due_date || null, l.source || "\u0110\u01A1n h\xE0ng", mgr, l.start_date || null, l.note || null, fromStock, fromWip);
+            const demand = purpose === "thu_nghiem" ? Math.max(0, Number(l.demand_qty) || 0) : Number(l.demand_qty);
+            if (purpose !== "thu_nghiem" && !(demand > 0)) throw new Denied(400, "BAD_QTY", at + "S\u1ED1 l\u01B0\u1EE3ng c\u1EA7n \u0111\xE1p \u1EE9ng ph\u1EA3i l\u1EDBn h\u01A1n 0.");
+            const av = availability(sku.id, l.due_date || null), pr = propose(purpose, demand, av);
+            const hasDec = l.decided_qty !== void 0 && l.decided_qty !== null && l.decided_qty !== "";
+            const decided = hasDec ? Number(l.decided_qty) : pr.proposed;
+            if (!(decided >= 0) || purpose === "thu_nghiem" && !(decided > 0)) throw new Denied(400, "BAD_DECISION", at + (purpose === "thu_nghiem" ? "S\u1EA3n xu\u1EA5t th\u1EED nghi\u1EC7m: nh\u1EADp tr\u1EF1c ti\u1EBFp s\u1ED1 l\u01B0\u1EE3ng quy\u1EBFt \u0111\u1ECBnh s\u1EA3n xu\u1EA5t." : "S\u1ED1 l\u01B0\u1EE3ng quy\u1EBFt \u0111\u1ECBnh kh\xF4ng h\u1EE3p l\u1EC7."));
+            const dnote = String(l.decision_note || "").trim();
+            if (purpose !== "thu_nghiem" && decided !== pr.proposed && !dnote) throw new Denied(400, "DECISION_REASON_REQUIRED", `${at}S\u1ED1 quy\u1EBFt \u0111\u1ECBnh (${decided}) kh\xE1c s\u1ED1 \u0111\u1EC1 xu\u1EA5t (${pr.proposed}): ghi l\xFD do.`);
+            db.prepare(`INSERT INTO plan_lines (plan_id, sku_id, workshop_id, team_id, demand_qty, available_qty, wip_qty, need_qty, due_date, source, manager_id, start_date, note, alloc_stock, alloc_wip, decided_qty, decision_note, decided_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(pid, sku.id, ws, team ? team.id : null, demand, av.available, av.wip, pr.proposed, l.due_date || null, purpose, mgr, l.start_date || null, l.note || null, pr.from_stock, pr.from_wip, decided, dnote || null, req.ctx.user.id);
           });
           audit(db, { user: req.ctx.user, action: "tao_chung_tu", objectType: "production_plan", objectCode: code, changes: { ky: b.period, so_dong: lines.length }, ip: req.ip });
           return { ok: true, code, id: pid };
         }));
+        app.get("/api/production/plans/purposes", need("view"), (req, res) => res.json(PURPOSES));
         app.post("/api/production/plans/:id/:action", need("view"), idempotent((req) => {
           if (!["submit", "approve", "reject", "generate"].includes(req.params.action)) throw new Denied(404, "NOT_FOUND", "Thao t\xE1c kh\xF4ng h\u1EE3p l\u1EC7.");
           const p = db.prepare("SELECT * FROM production_plans WHERE id = ?").get(req.params.id);
           if (!p) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng t\xECm th\u1EA5y k\u1EBF ho\u1EA1ch.");
-          const act = req.params.action, ctx = req.ctx, reason = String((req.body || {}).reason || "").trim();
+          const act = req.params.action, ctx = req.ctx, b = req.body || {}, reason = String(b.reason || "").trim();
           const set = (s, why) => {
             db.prepare("UPDATE production_plans SET status = ? WHERE id = ?").run(s, p.id);
             audit(db, { user: ctx.user, action: "chuyen_trang_thai", objectType: "production_plan", objectCode: p.code, changes: { tu: p.status, sang: s }, reason: why || null, ip: req.ip });
@@ -2336,26 +2411,257 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             if (p.status !== "cho_duyet") throw new Denied(409, "INVALID_STATE", "K\u1EBF ho\u1EA1ch kh\xF4ng \u1EDF tr\u1EA1ng th\xE1i ch\u1EDD duy\u1EC7t.");
             if (p.created_by === ctx.user.id) throw new Denied(403, "SOD_SELF_APPROVAL", "Ng\u01B0\u1EDDi duy\u1EC7t k\u1EBF ho\u1EA1ch ph\u1EA3i kh\xE1c ng\u01B0\u1EDDi l\u1EADp.");
             if (act === "reject" && !reason) throw new Denied(400, "REASON_REQUIRED", "T\u1EEB ch\u1ED1i ph\u1EA3i c\xF3 l\xFD do.");
+            for (const x of act === "approve" && Array.isArray(b.lines) ? b.lines : []) {
+              const l = db.prepare("SELECT * FROM plan_lines WHERE id = ? AND plan_id = ?").get(x.id, p.id);
+              if (!l || x.decided_qty == null || Number(x.decided_qty) === l.decided_qty) continue;
+              if (!(Number(x.decided_qty) >= 0)) throw new Denied(400, "BAD_DECISION", "S\u1ED1 quy\u1EBFt \u0111\u1ECBnh kh\xF4ng h\u1EE3p l\u1EC7.");
+              if (!reason) throw new Denied(400, "REASON_REQUIRED", "\u0110\u1ED5i s\u1ED1 quy\u1EBFt \u0111\u1ECBnh khi duy\u1EC7t ph\u1EA3i c\xF3 l\xFD do.");
+              db.prepare("UPDATE plan_lines SET decided_qty = ?, decision_note = ?, decided_by = ? WHERE id = ?").run(Number(x.decided_qty), reason, ctx.user.id, l.id);
+              audit(db, { user: ctx.user, action: "chot_so_quyet_dinh", objectType: "production_plan", objectCode: p.code, changes: { dong: l.id, truoc: l.decided_qty, sau: Number(x.decided_qty) }, reason, ip: req.ip });
+            }
             db.prepare("UPDATE production_plans SET approved_by = ? WHERE id = ?").run(act === "approve" ? ctx.user.id : null, p.id);
             set(act === "approve" ? "da_duyet" : "nhap", reason);
             return { ok: true };
           }
           if (!can(ctx, "submit")) throw new Denied(403, "FORBIDDEN", "Kh\xF4ng c\xF3 quy\u1EC1n l\u1EADp l\u1EC7nh.");
-          if (p.status !== "da_duyet") throw new Denied(409, "INVALID_STATE", "Ch\u1EC9 l\u1EADp l\u1EC7nh t\u1EEB k\u1EBF ho\u1EA1ch \u0111\xE3 duy\u1EC7t.");
+          if (p.status !== "da_duyet") throw new Denied(409, "INVALID_STATE", "Ch\u1EC9 ph\xE1t h\xE0nh l\u1EC7nh t\u1EEB k\u1EBF ho\u1EA1ch \u0111\xE3 duy\u1EC7t.");
           const made = [], skipped = [];
-          for (const l of db.prepare("SELECT * FROM plan_lines WHERE plan_id = ? AND order_id IS NULL AND need_qty > 0").all(p.id)) {
+          for (const l of db.prepare("SELECT * FROM plan_lines WHERE plan_id = ? AND order_id IS NULL AND COALESCE(decided_qty, need_qty) > 0").all(p.id)) {
             if (ctx.workshopId && l.workshop_id !== ctx.workshopId) continue;
+            const sp = "gen_" + l.id;
+            db.exec(`SAVEPOINT ${sp}`);
             try {
-              const r = createOrder(ctx, { sku_id: l.sku_id, workshop_id: l.workshop_id, team_id: l.team_id, plan_qty: l.need_qty, start_date: l.start_date, due_date: l.due_date, manager_id: l.manager_id, note: l.note, plan_line_id: l.id }, req.ip);
+              const r = createOrder(ctx, {
+                sku_id: l.sku_id,
+                workshop_id: l.workshop_id,
+                team_id: l.team_id,
+                plan_qty: l.decided_qty ?? l.need_qty,
+                start_date: l.start_date,
+                due_date: l.due_date,
+                manager_id: l.manager_id,
+                note: l.note,
+                plan_line_id: l.id,
+                order_type: l.source === "oem" ? "oem" : "noi_bo",
+                customer_id: l.customer_id
+              }, req.ip);
               db.prepare("UPDATE plan_lines SET order_id = ? WHERE id = ?").run(r.id, l.id);
+              const o = db.prepare("SELECT * FROM production_orders WHERE id = ?").get(r.id);
+              db.prepare("UPDATE production_orders SET approved_by = ? WHERE id = ?").run(p.approved_by, o.id);
+              C.setStatus(db, o, "cho_vat_tu", ctx.user, `Ph\xE1t h\xE0nh theo k\u1EBF ho\u1EA1ch ${p.code} \u0111\xE3 duy\u1EC7t`);
+              db.exec(`RELEASE ${sp}`);
               made.push(r.code);
             } catch (e) {
+              db.exec(`ROLLBACK TO ${sp}`);
+              db.exec(`RELEASE ${sp}`);
               if (!(e instanceof Denied)) throw e;
               skipped.push(e.message);
             }
           }
           return { ok: true, made, skipped };
         }));
+        const ADJ_KIND = { tang: "B\u1ED5 sung s\u1ED1 l\u01B0\u1EE3ng", giam: "Gi\u1EA3m s\u1ED1 l\u01B0\u1EE3ng", bo_sung_lenh: "T\u1EA1o l\u1EC7nh s\u1EA3n xu\u1EA5t b\u1ED5 sung", doi_han: "\u0110i\u1EC1u ch\u1EC9nh th\u1EDDi gian ho\xE0n th\xE0nh", huy_con_lai: "H\u1EE7y ph\u1EA7n s\u1ED1 l\u01B0\u1EE3ng ch\u01B0a th\u1EF1c hi\u1EC7n" };
+        const ADJ_ORDER_OPEN = ["nhap", "cho_duyet", "cho_vat_tu", "da_cap_vat_tu", "dang_san_xuat", "tam_dung", "cho_qc", "cho_nhap_kho"];
+        function adjTarget(ctx, type, id) {
+          if (type === "order") {
+            const o = loadOrder(ctx, id);
+            return { type, o, code: o.code };
+          }
+          if (type === "plan_line") {
+            const l = db.prepare(`SELECT l.*, p.code AS plan_code, p.status AS plan_status, k.code AS sku_code, k.unit FROM plan_lines l JOIN production_plans p ON p.id = l.plan_id JOIN skus k ON k.id = l.sku_id WHERE l.id = ?`).get(id);
+            if (!l || ctx.workshopId && l.workshop_id !== ctx.workshopId || ctx.teamId && l.team_id && l.team_id !== ctx.teamId) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng t\xECm th\u1EA5y d\xF2ng k\u1EBF ho\u1EA1ch trong ph\u1EA1m vi.");
+            return { type, l, code: `${l.plan_code}/${l.sku_code}` };
+          }
+          throw new Denied(400, "BAD_TARGET", "\u0110\u1ED1i t\u01B0\u1EE3ng \u0111i\u1EC1u ch\u1EC9nh kh\xF4ng h\u1EE3p l\u1EC7.");
+        }
+        function adjChecks(t, kind, qty, newDue) {
+          const out = { warnings: [], blockers: [] };
+          if (t.type === "plan_line") {
+            const l = t.l, cur = l.decided_qty ?? l.need_qty;
+            out.current = { decided_qty: cur, due_date: l.due_date, plan_status: l.plan_status, order_id: l.order_id };
+            if (l.order_id && kind !== "doi_han") out.blockers.push("D\xF2ng k\u1EBF ho\u1EA1ch \u0111\xE3 ph\xE1t h\xE0nh l\u1EC7nh: \u0111i\u1EC1u ch\u1EC9nh s\u1ED1 l\u01B0\u1EE3ng t\u1EA1i l\u1EC7nh s\u1EA3n xu\u1EA5t.");
+            if (kind === "bo_sung_lenh") out.blockers.push("T\u1EA1o l\u1EC7nh b\u1ED5 sung th\u1EF1c hi\u1EC7n t\u1EA1i l\u1EC7nh s\u1EA3n xu\u1EA5t.");
+            if (kind === "giam" && qty > cur) out.blockers.push(`Kh\xF4ng gi\u1EA3m qu\xE1 s\u1ED1 \u0111ang quy\u1EBFt \u0111\u1ECBnh (${cur}).`);
+            out.new_qty = kind === "tang" ? cur + qty : kind === "giam" ? cur - qty : kind === "huy_con_lai" ? 0 : cur;
+            if (l.order_id && kind === "doi_han") out.warnings.push("D\xF2ng \u0111\xE3 c\xF3 l\u1EC7nh: h\u1EA1n c\u1EE7a l\u1EC7nh kh\xF4ng t\u1EF1 \u0111\u1ED5i, c\u1EA7n \u0111i\u1EC1u ch\u1EC9nh ri\xEAng t\u1EA1i l\u1EC7nh.");
+            return out;
+          }
+          const o = t.o, m = C.orderMetrics(db, o);
+          const floor = Math.max(m.qc_pass, m.done_final, r3(m.imported + m.pending_import));
+          out.current = { plan_qty: o.plan_qty, due_date: o.due_date, status: o.status, qc_pass: m.qc_pass, done_final: m.done_final, imported: m.imported, pending_import: m.pending_import, wip: r3(m.wip_lots + m.wip_transit), reports_waiting: m.reports_waiting, floor };
+          if (!ADJ_ORDER_OPEN.includes(o.status)) out.blockers.push(`L\u1EC7nh \u0111ang "${C.STATUS[o.status]}": kh\xF4ng \u0111i\u1EC1u ch\u1EC9nh \u0111\u01B0\u1EE3c.`);
+          let newQty = o.plan_qty;
+          if (kind === "tang" || kind === "bo_sung_lenh") {
+            if (!(qty > 0)) out.blockers.push("S\u1ED1 l\u01B0\u1EE3ng ph\u1EA3i l\u1EDBn h\u01A1n 0.");
+            newQty = kind === "tang" ? o.plan_qty + qty : o.plan_qty;
+          }
+          if (kind === "giam") {
+            if (!(qty > 0)) out.blockers.push("S\u1ED1 l\u01B0\u1EE3ng gi\u1EA3m ph\u1EA3i l\u1EDBn h\u01A1n 0.");
+            newQty = o.plan_qty - qty;
+            if (newQty < floor) out.blockers.push(`Kh\xF4ng gi\u1EA3m d\u01B0\u1EDBi s\u1EA3n l\u01B0\u1EE3ng \u0111\xE3 th\u1EF1c hi\u1EC7n/\u0111\u1EA1t QC/\u0111\xE3 \u0111\u1EC1 ngh\u1ECB nh\u1EADp (${floor}).`);
+          }
+          if (kind === "huy_con_lai") {
+            newQty = floor;
+            if (floor <= 0) out.blockers.push("L\u1EC7nh ch\u01B0a th\u1EF1c hi\u1EC7n \u0111\u01B0\u1EE3c s\u1EA3n l\u01B0\u1EE3ng n\xE0o: d\xF9ng ch\u1EE9c n\u0103ng H\u1EE7y l\u1EC7nh (c\xF3 l\xFD do) thay cho h\u1EE7y ph\u1EA7n c\xF2n l\u1EA1i.");
+            if (floor >= o.plan_qty) out.blockers.push("Kh\xF4ng c\xF2n ph\u1EA7n ch\u01B0a th\u1EF1c hi\u1EC7n \u0111\u1EC3 h\u1EE7y.");
+          }
+          if (m.wip_lots + m.wip_transit > 0 && (kind === "giam" || kind === "huy_con_lai")) out.warnings.push(`C\xF2n ${r3(m.wip_lots + m.wip_transit)} b\xE1n th\xE0nh ph\u1EA9m c\u1EE7a l\u1EC7nh: ph\u1EA3i x\u1EED l\xFD (ho\xE0n thi\u1EC7n, nh\u1EADp l\u1EA1i kho ho\u1EB7c h\u1EE7y c\xF3 l\xFD do) tr\u01B0\u1EDBc khi \u0111\xF3ng l\u1EC7nh.`);
+          if (m.reports_waiting > 0) out.warnings.push(`C\xF2n ${m.reports_waiting} b\xE1o c\xE1o s\u1EA3n l\u01B0\u1EE3ng ch\u01B0a QC; s\u1ED1 \u0111\xE3 th\u1EF1c hi\u1EC7n c\xF3 th\u1EC3 t\u0103ng.`);
+          out.new_qty = newQty;
+          if (out.blockers.length) return out;
+          const issued = C.materialIssued(db, o.id), base = kind === "bo_sung_lenh" ? qty : newQty;
+          out.materials = C.materialNeeds(db, o, base).map((n) => {
+            const got = kind === "bo_sung_lenh" ? 0 : ((issued[n.material_id] || {}).received || 0) + ((issued[n.material_id] || {}).pending || 0);
+            const bal = db.prepare("SELECT warehouse_id FROM workshops WHERE id = ?").get(o.workshop_id);
+            const stock = bal && bal.warehouse_id ? balanceOf(db, bal.warehouse_id, n.material_id).available : null;
+            return { code: n.code, name: n.name, unit: n.unit, need: n.need, issued: r3(got), diff: r3(n.need - got), stock };
+          });
+          for (const x of out.materials) {
+            if (x.diff > 0 && x.stock != null && x.stock < x.diff) out.warnings.push(`Thi\u1EBFu v\u1EADt t\u01B0 ${x.code}: c\u1EA7n th\xEAm ${x.diff} ${x.unit}, t\u1ED3n kh\u1EA3 d\u1EE5ng ${x.stock}.`);
+            if (x.diff < 0) out.warnings.push(`D\u01B0 ${-x.diff} ${x.unit} ${x.code} so v\u1EDBi \u0111\u1ECBnh m\u1EE9c m\u1EDBi: tr\u1EA3 kho ho\u1EB7c gi\u1EA3i tr\xECnh khi quy\u1EBFt to\xE1n.`);
+          }
+          const due = kind === "doi_han" ? newDue : o.due_date;
+          const fin = db.prepare("SELECT id FROM stages WHERE product_group = ? AND is_final = 1").get(o.product_group);
+          const norm = o.team_id && fin ? (db.prepare("SELECT qty_per_shift FROM stage_norms WHERE team_id = ? AND stage_id = ?").get(o.team_id, fin.id) || {}).qty_per_shift : null;
+          const remain = Math.max(0, (kind === "bo_sung_lenh" ? qty : newQty) - (kind === "bo_sung_lenh" ? 0 : m.qc_pass));
+          if (due) {
+            const daysLeft = Math.max(0, C.days(C.today(), due) + 1);
+            out.capacity = { remaining: r3(remain), days_left: daysLeft, norm_per_shift: norm || null, capacity: norm ? norm * daysLeft : null };
+            if (norm && remain > norm * daysLeft) out.warnings.push(`V\u01B0\u1EE3t n\u0103ng l\u1EF1c: c\xF2n ${r3(remain)} trong ${daysLeft} ng\xE0y, \u0111\u1ECBnh m\u1EE9c ${norm}/ca (\u2248 ${norm * daysLeft}).`);
+            if (daysLeft === 0 && remain > 0) out.warnings.push("\u0110\xE3 \u0111\u1EBFn/qu\xE1 h\u1EA1n m\xE0 v\u1EABn c\xF2n s\u1ED1 l\u01B0\u1EE3ng ph\u1EA3i l\xE0m.");
+          }
+          if (kind === "doi_han") {
+            if (!newDue || !isDate(newDue)) out.blockers.push("Ch\u1ECDn ng\xE0y ho\xE0n th\xE0nh m\u1EDBi.");
+            else if (o.start_date && newDue < o.start_date) out.blockers.push("H\u1EA1n m\u1EDBi ph\u1EA3i sau ng\xE0y b\u1EAFt \u0111\u1EA7u.");
+            if (newDue && o.due_date && newDue > o.due_date) out.warnings.push(o.order_type === "oem" ? `L\u1EC7nh OEM (${o.customer_name || ""}${o.contract_code ? ", " + o.contract_code : ""}): l\xF9i h\u1EA1n c\xF3 th\u1EC3 vi ph\u1EA1m h\u1EE3p \u0111\u1ED3ng \u2014 c\u1EA7n x\xE1c nh\u1EADn v\u1EDBi kh\xE1ch.` : "L\xF9i h\u1EA1n ho\xE0n th\xE0nh: ki\u1EC3m tra \u0111\u01A1n h\xE0ng / k\u1EBF ho\u1EA1ch b\xE1n h\xE0ng li\xEAn quan.");
+          }
+          out.related = {
+            plan: o.plan_line_id ? db.prepare("SELECT p.code, l.decided_qty, l.due_date FROM plan_lines l JOIN production_plans p ON p.id = l.plan_id WHERE l.id = ?").get(o.plan_line_id) || null : null,
+            customer: o.order_type === "oem" ? { name: o.customer_name, contract: o.contract_code } : null,
+            children: db.prepare("SELECT code, plan_qty, status FROM production_orders WHERE parent_order_id = ?").all(o.id).map((x) => ({ ...x, status_label: C.STATUS[x.status] })),
+            requests_open: db.prepare(`SELECT COUNT(*) n FROM material_requests WHERE order_id = ? AND status IN ('cho_kho','dang_ban_giao')`).get(o.id).n
+          };
+          if (out.related.requests_open) out.warnings.push(`C\xF2n ${out.related.requests_open} y\xEAu c\u1EA7u c\u1EA5p v\u1EADt t\u01B0 \u0111ang m\u1EDF theo s\u1ED1 c\u0169.`);
+          return out;
+        }
+        function adjInput(b) {
+          const kind = b.kind;
+          if (!ADJ_KIND[kind]) throw new Denied(400, "BAD_KIND", "Lo\u1EA1i \u0111i\u1EC1u ch\u1EC9nh kh\xF4ng h\u1EE3p l\u1EC7.");
+          return { kind, qty: b.qty === "" || b.qty == null ? null : Number(b.qty), newDue: b.new_due || null };
+        }
+        app.post("/api/production/adjustments/preview", need("view"), (req, res) => {
+          try {
+            const b = req.body || {}, x = adjInput(b), t = adjTarget(req.ctx, b.target_type, b.target_id);
+            res.json({ kind_label: ADJ_KIND[x.kind], ...adjChecks(t, x.kind, x.qty, x.newDue) });
+          } catch (e) {
+            if (!(e instanceof Denied)) throw e;
+            res.status(e.status).json({ error: e.message, code: e.code });
+          }
+        });
+        app.post("/api/production/adjustments", need("submit"), idempotent((req) => {
+          const b = req.body || {}, x = adjInput(b), t = adjTarget(req.ctx, b.target_type, b.target_id), reason = String(b.reason || "").trim();
+          if (!reason) throw new Denied(400, "REASON_REQUIRED", "\u0110i\u1EC1u ch\u1EC9nh ph\u1EA3i c\xF3 l\xFD do.");
+          const ck = adjChecks(t, x.kind, x.qty, x.newDue);
+          if (ck.blockers.length) throw new Denied(409, "ADJUST_BLOCKED", ck.blockers.join(" "));
+          if (db.prepare(`SELECT 1 FROM qty_adjustments WHERE target_type = ? AND target_id = ? AND status = 'cho_duyet'`).get(t.type, Number(b.target_id))) throw new Denied(409, "PENDING", "\u0110ang c\xF3 m\u1ED9t \u0111\u1EC1 ngh\u1ECB \u0111i\u1EC1u ch\u1EC9nh ch\u1EDD duy\u1EC7t cho \u0111\u1ED1i t\u01B0\u1EE3ng n\xE0y.");
+          const code = nextCode(db, "qty_adjustments", "DC");
+          const id = db.prepare(`INSERT INTO qty_adjustments (code, target_type, target_id, kind, qty, new_due, reason, before_json, checks_json, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(code, t.type, Number(b.target_id), x.kind, x.qty, x.newDue, reason, JSON.stringify(ck.current), JSON.stringify(ck), req.ctx.user.id, C.nowIso()).lastInsertRowid;
+          audit(db, { user: req.ctx.user, action: "de_nghi_dieu_chinh", objectType: t.type === "order" ? "production_order" : "production_plan", objectCode: t.code, changes: { ma: code, loai: ADJ_KIND[x.kind], so_luong: x.qty, han_moi: x.newDue }, reason, ip: req.ip });
+          return { ok: true, id, code, warnings: ck.warnings };
+        }));
+        app.get("/api/production/adjustments", need("view"), (req, res) => {
+          const w = [], p = [];
+          if (req.query.status) {
+            w.push("a.status = ?");
+            p.push(req.query.status);
+          }
+          if (req.query.target_type && req.query.target_id) {
+            w.push("a.target_type = ? AND a.target_id = ?");
+            p.push(req.query.target_type, Number(req.query.target_id));
+          }
+          const rows = db.prepare(`SELECT a.*, u.full_name AS created_by_name, d.full_name AS decided_by_name FROM qty_adjustments a JOIN users u ON u.id = a.created_by LEFT JOIN users d ON d.id = a.decided_by
+      ${w.length ? "WHERE " + w.join(" AND ") : ""} ORDER BY a.id DESC LIMIT 200`).all(...p);
+          const out = [];
+          for (const a of rows) {
+            let t;
+            try {
+              t = adjTarget(req.ctx, a.target_type, a.target_id);
+            } catch {
+              continue;
+            }
+            out.push({
+              ...a,
+              target_code: t.code,
+              order_id: a.target_type === "order" ? a.target_id : null,
+              kind_label: ADJ_KIND[a.kind],
+              checks: JSON.parse(a.checks_json),
+              before: JSON.parse(a.before_json),
+              result: a.result_json ? JSON.parse(a.result_json) : null,
+              can_decide: a.status === "cho_duyet" && can(req.ctx, "approve") && a.created_by !== req.ctx.user.id
+            });
+          }
+          res.json(out);
+        });
+        app.post("/api/production/adjustments/:id/decide", need("view"), idempotent((req) => {
+          const a = db.prepare("SELECT * FROM qty_adjustments WHERE id = ?").get(req.params.id);
+          if (!a || a.status !== "cho_duyet") throw new Denied(404, "NOT_FOUND", "Kh\xF4ng c\xF3 \u0111\u1EC1 ngh\u1ECB \u0111i\u1EC1u ch\u1EC9nh ch\u1EDD duy\u1EC7t.");
+          if (!can(req.ctx, "approve")) throw new Denied(403, "FORBIDDEN", "Kh\xF4ng c\xF3 quy\u1EC1n duy\u1EC7t \u0111i\u1EC1u ch\u1EC9nh.");
+          if (a.created_by === req.ctx.user.id) throw new Denied(403, "SOD_SELF_APPROVAL", "Ng\u01B0\u1EDDi \u0111\u1EC1 ngh\u1ECB \u0111i\u1EC1u ch\u1EC9nh kh\xF4ng t\u1EF1 duy\u1EC7t.");
+          const b = req.body || {}, okd = !!b.approve, note = String(b.note || "").trim();
+          if (!okd && !note) throw new Denied(400, "REASON_REQUIRED", "Kh\xF4ng duy\u1EC7t ph\u1EA3i ghi l\xFD do.");
+          const t = adjTarget(req.ctx, a.target_type, a.target_id);
+          let result = null;
+          if (okd) {
+            const ck = adjChecks(t, a.kind, a.qty, a.new_due);
+            if (ck.blockers.length) throw new Denied(409, "ADJUST_BLOCKED", "Kh\xF4ng c\xF2n h\u1EE3p l\u1EC7: " + ck.blockers.join(" "));
+            result = applyAdjustment(req.ctx, t, a, ck);
+          }
+          db.prepare("UPDATE qty_adjustments SET status = ?, decided_by = ?, decided_at = ?, decision_note = ?, result_json = ? WHERE id = ?").run(okd ? "da_duyet" : "tu_choi", req.ctx.user.id, C.nowIso(), note || null, result ? JSON.stringify(result) : null, a.id);
+          audit(db, { user: req.ctx.user, action: okd ? "duyet_dieu_chinh" : "tu_choi_dieu_chinh", objectType: t.type === "order" ? "production_order" : "production_plan", objectCode: t.code, changes: { ma: a.code, ket_qua: result }, reason: note || null, ip: req.ip });
+          return { ok: true, result };
+        }));
+        function applyAdjustment(ctx, t, a, ck) {
+          if (t.type === "plan_line") {
+            const l = t.l;
+            if (a.kind === "doi_han") {
+              db.prepare("UPDATE plan_lines SET due_date = ? WHERE id = ?").run(a.new_due, l.id);
+              return { truoc: { han: l.due_date }, sau: { han: a.new_due } };
+            }
+            db.prepare("UPDATE plan_lines SET decided_qty = ?, decision_note = ?, decided_by = ? WHERE id = ?").run(ck.new_qty, `\u0110i\u1EC1u ch\u1EC9nh ${a.code}: ${a.reason}`, ctx.user.id, l.id);
+            return { truoc: { so_quyet_dinh: l.decided_qty ?? l.need_qty }, sau: { so_quyet_dinh: ck.new_qty } };
+          }
+          const o = db.prepare("SELECT * FROM production_orders WHERE id = ?").get(t.o.id);
+          if (a.kind === "doi_han") {
+            db.prepare("UPDATE production_orders SET due_date = ? WHERE id = ?").run(a.new_due, o.id);
+            return { truoc: { han: o.due_date }, sau: { han: a.new_due } };
+          }
+          if (a.kind === "bo_sung_lenh") {
+            const r = createOrder(ctx, {
+              sku_id: o.sku_id,
+              workshop_id: o.workshop_id,
+              team_id: o.team_id,
+              plan_qty: a.qty,
+              start_date: C.today(),
+              due_date: a.new_due || o.due_date,
+              manager_id: o.manager_id,
+              order_type: o.order_type,
+              customer_id: o.customer_id,
+              contract_code: o.contract_code,
+              sop_version: o.sop_version,
+              machine_params: o.machine_params,
+              note: `B\u1ED5 sung cho ${o.code} (${a.code})`
+            }, null);
+            db.prepare("UPDATE production_orders SET parent_order_id = ?, approved_by = ? WHERE id = ?").run(o.id, ctx.user.id, r.id);
+            const n = db.prepare("SELECT * FROM production_orders WHERE id = ?").get(r.id);
+            C.setStatus(db, n, "cho_vat_tu", ctx.user, `L\u1EC7nh b\u1ED5 sung theo ${a.code}`);
+            return { lenh_bo_sung: r.code, so_luong: a.qty };
+          }
+          db.prepare("UPDATE production_orders SET plan_qty = ? WHERE id = ?").run(ck.new_qty, o.id);
+          audit(db, { user: ctx.user, action: "dieu_chinh_so_luong", objectType: "production_order", objectCode: o.code, changes: { truoc: o.plan_qty, sau: ck.new_qty, theo: a.code }, reason: a.reason });
+          const fresh = db.prepare("SELECT * FROM production_orders WHERE id = ?").get(o.id), m = C.orderMetrics(db, fresh);
+          if (a.kind === "tang" && fresh.status === "cho_nhap_kho" && m.qc_pass < fresh.plan_qty) C.setStatus(db, fresh, "dang_san_xuat", ctx.user, `B\u1ED5 sung s\u1ED1 l\u01B0\u1EE3ng theo ${a.code}`);
+          else C.advance(db, o.id, ctx.user);
+          return { truoc: { ke_hoach: o.plan_qty }, sau: { ke_hoach: ck.new_qty } };
+        }
         const SHIFTS = ["Ca 1", "Ca 2", "Ca 3", "H\xE0nh ch\xEDnh"];
         function scheduleRows(ctx, q) {
           const s = scope(ctx), w = [s.sql], p = [...s.params];
@@ -3162,6 +3468,14 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             plans_to_approve: can(ctx, "approve") ? cnt(`SELECT 1 FROM production_plans WHERE status = 'cho_duyet' AND created_by != ?`, me) : 0,
             settlements_to_approve: can(ctx, "approve") || can(ctx, "check") ? cnt(`SELECT 1 FROM order_settlements t JOIN production_orders o ON o.id = t.order_id WHERE t.status = 'cho_duyet' AND t.submitted_by != ? AND ${o1.sql}`, me, ...o1.p) : 0,
             docs_to_approve: can(ctx, "approve") ? cnt(`SELECT 1 FROM documents WHERE status = 'cho_duyet' AND created_by != ? ${ws ? "AND workshop_id = " + Number(ws) : ""}`, me) : 0,
+            adjustments_to_approve: can(ctx, "approve") ? db.prepare(`SELECT target_type, target_id FROM qty_adjustments WHERE status = 'cho_duyet' AND created_by != ?`).all(me).filter((a) => {
+              try {
+                adjTarget(ctx, a.target_type, a.target_id);
+                return true;
+              } catch {
+                return false;
+              }
+            }).length : 0,
             wip_diff_to_resolve: can(ctx, "approve") || can(ctx, "check") ? cnt(`SELECT 1 FROM wip_transfers t JOIN wip_lots l ON l.id = t.lot_id JOIN production_orders o ON o.id = l.order_id WHERE t.diff_status = 'cho_xu_ly' AND t.sender_id != ? AND t.receiver_id != ? AND ${o1.sql}`, me, me, ...o1.p) : 0
           };
           void s;
@@ -3674,7 +3988,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
   var require_entry = __commonJS({
     "../kfe/demo/entry.js"() {
       var { makeRes } = require_shims();
-      var STORE = "kf_demo_sqlite_v4";
+      var STORE = "kf_demo_sqlite_v5";
       var TOKEN = "kf_demo_token";
       var PASSWORD = "demo";
       var toB64 = (u8) => {
