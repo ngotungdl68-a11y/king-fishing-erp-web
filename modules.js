@@ -6,12 +6,14 @@ const FIELD_LABELS = {
   code: 'Mã', name: 'Tên', unit: 'Đơn vị', group_name: 'Nhóm', min_stock: 'Tồn tối thiểu', unit_price: 'Đơn giá',
   department_id: 'Bộ phận', manager_id: 'Người phụ trách', warehouse_id: 'Kho', workshop_id: 'Xưởng', is_oem: 'Khách OEM', brand_id: 'Thương hiệu',
   leader_id: 'Người quản lý', scope_note: 'Phạm vi công việc', product_group: 'Quy trình kỹ thuật', parent_id: 'Thuộc nhóm (nếu là tổ)', team_id: 'Nhóm sản xuất', note: 'Ghi chú',
-  function: 'Chức năng kho', location: 'Vị trí', owner: 'Chủ sở hữu', keeper_id: 'Người chịu trách nhiệm'
+  category: 'Nhóm vật tư', consume_method: 'Cách tính tiêu hao', function: 'Chức năng kho', location: 'Vị trí', owner: 'Chủ sở hữu', keeper_id: 'Người chịu trách nhiệm'
 };
 // Lựa chọn cố định (máy chủ kiểm tra lại)
 const ENUMS = {
   function: [['vat_tu', 'Kho vật tư sản xuất'], ['thanh_pham', 'Kho thành phẩm'], ['ban_thanh_pham', 'Khu bán thành phẩm'], ['kinh_doanh', 'Kho hàng kinh doanh'], ['oem', 'Kho hàng OEM của khách']],
-  product_group: [['theo', 'Thẻo'], ['truc', 'Trục'], ['phao', 'Phao']]
+  product_group: [['theo', 'Thẻo'], ['truc', 'Trục'], ['phao', 'Phao']],
+  category: [['chinh', 'NVL chính (lưỡi, cước…)'], ['phu', 'Vật tư phụ tiêu hao (keo, dây dù…)'], ['bao_bi', 'Bao bì (hộp, tem, mã vạch…)']],
+  consume_method: [['dinh_muc', 'Theo định mức từng bộ'], ['chu_ky', 'Theo chu kỳ sử dụng'], ['dong_goi', 'Theo số hộp khi đóng gói']]
 };
 const REF_SOURCE = { department_id: 'departments', workshop_id: 'workshops', warehouse_id: 'warehouses', brand_id: 'brands', manager_id: 'people', leader_id: 'people', keeper_id: 'people', parent_id: 'teams', team_id: 'teams' };
 const MOVE_STATUS = { cho_ky_nhan: ['Chờ ký nhận', 'p1'], da_ky_nhan: ['Đã ký nhận', 'ok'], da_huy: ['Đã hủy', 'off'] };
