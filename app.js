@@ -1,0 +1,364 @@
+'use strict';
+// Giao diện King Fishing ERP – JavaScript thuần, không cần bước build.
+// Mọi quyền được kiểm tra ở máy chủ; giao diện chỉ hiển thị những gì API trả về.
+
+const $ = (s) => document.querySelector(s);
+const fmtMoney = (n) => n == null ? '' : Number(n).toLocaleString('vi-VN') + ' ₫';
+
+// Tạo phần tử an toàn (dùng textContent, không chèn HTML thô)
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (k === 'html') el.innerHTML = v; // chỉ dùng cho SVG tĩnh trong mã
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) el.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return el;
+}
+
+const state = { me: null, role: localStorage.getItem('kf_role') || '' };
+
+// ---------- Cấu hình cá nhân (mục 02) ----------
+const DEFAULT_PREFS = { collapsed: false, kpiOpen: true, density: 1, hidden: [], order: null, filters: [] };
+function prefsKey() { return 'kf_prefs_' + (state.me ? state.me.user.username : ''); }
+function loadPrefs() { try { return Object.assign({}, DEFAULT_PREFS, JSON.parse(localStorage.getItem(prefsKey()) || '{}')); } catch { return { ...DEFAULT_PREFS }; } }
+let prefs = { ...DEFAULT_PREFS };
+function savePrefs() { try { localStorage.setItem(prefsKey(), JSON.stringify(prefs)); } catch {} }
+
+function toast(msg, err) {
+  const t = $('#toast'); t.textContent = msg; t.className = 'toast' + (err ? ' err' : ''); t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => { t.hidden = true; }, 3200);
+}
+
+async function api(path, opts = {}) {
+  const headers = { 'content-type': 'application/json' };
+  if (state.role) headers['x-role'] = state.role;
+  if (opts.key) headers['idempotency-key'] = opts.key;
+  if (window.DEMO_API) { // bản trình diễn trên GitHub Pages: không có máy chủ
+    try { return await window.DEMO_API(path, { method: opts.method || 'GET', headers, body: opts.body }); }
+    catch (e) { if (e.status === 401 && path !== '/api/login') showLogin(); throw e; }
+  }
+  const res = await fetch(path, { method: opts.method || 'GET', headers, body: opts.body ? JSON.stringify(opts.body) : undefined, credentials: 'same-origin' });
+  if (res.status === 401 && path !== '/api/login') { showLogin(); throw new Error('Chưa đăng nhập'); }
+  const ct = res.headers.get('content-type') || '';
+  const data = ct.includes('json') ? await res.json() : await res.text();
+  if (!res.ok) { const e = new Error((data && data.error) || 'Lỗi'); e.status = res.status; e.code = data && data.code; throw e; }
+  return data;
+}
+
+// ---------- Menu: 12 nhóm chức năng ----------
+const I = {
+  home: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z', cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
+  clip: 'M8 4h8v3H8zM6 5H5v16h14V5h-1M9 12h6M9 16h4', box: 'M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10',
+  users: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6', bar: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
+  shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4', gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12h2M3 12h2M12 3v2M12 19v2',
+  calc: 'M5 3h14v18H5zM8 7h8M8 12h2M14 12h2M8 16h2M14 16h2', tag: 'M3 12V4h8l10 10-8 8zM7 8h.01',
+  file: 'M6 3h9l4 4v14H6zM9 12h6M9 16h6', lock: 'M12 2a5 5 0 0 0-5 5v3H5v11h14V10h-2V7a5 5 0 0 0-5-5zM9 10V7a3 3 0 0 1 6 0v3',
+  bell: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4', ok: 'M9 12l2 2 4-4M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', sign: 'M4 20h16M6 16l9-9 3 3-9 9H6z'
+};
+const svg = (d, s = 18) => h('span', { html: `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>` }).firstChild;
+
+const MENU = [
+  { label: 'Tổng quan', icon: I.home, subs: [['Bảng điều hành', 'dieu-hanh'], ['Cảnh báo & nhắc việc', 'canh-bao'], ['Phê duyệt chờ xử lý', 'phe-duyet'], ['Lịch công việc', 'lich']] },
+  { label: 'Kế hoạch sản xuất', icon: I.cal, route: 'ke-hoach' },
+  { label: 'Lệnh sản xuất', icon: I.clip, route: 'lenh-sx' },
+  { label: 'Vật tư & Kho', icon: I.box, route: 'kho' },
+  { label: 'Nhân sự & Giao việc', icon: I.users, route: 'giao-viec' },
+  { label: 'Sản lượng & Tiền công', icon: I.bar, route: 'san-luong' },
+  { label: 'Chất lượng QC', icon: I.shield, route: 'qc' },
+  { label: 'Kỹ thuật & Máy móc', icon: I.gear, route: 'may-moc' },
+  { label: 'Kế toán & Giá thành', icon: I.calc, route: 'ky-ke-toan' },
+  { label: 'Thương hiệu & OEM', icon: I.tag, route: 'oem' },
+  { label: 'Báo cáo', icon: I.file, route: 'bao-cao' },
+  { label: 'Hệ thống & Phân quyền', icon: I.lock, subs: [['Danh mục nền', 'danh-muc'], ['Tài khoản & phân quyền', 'tai-khoan'], ['Ủy quyền phê duyệt', 'uy-quyen'], ['Nhật ký kiểm soát', 'nhat-ky']] }
+];
+const TITLES = { 'kho': 'Vật tư & Kho', 'danh-muc': 'Danh mục nền', 'tai-khoan': 'Tài khoản & phân quyền', 'doi-mat-khau': 'Đổi mật khẩu', 'canh-bao': 'Cảnh báo & nhắc việc', 'phe-duyet': 'Phê duyệt chờ xử lý', 'uy-quyen': 'Ủy quyền phê duyệt', 'nhat-ky': 'Nhật ký kiểm soát',
+  'giao-viec': 'Nhân sự & Giao việc', 'san-luong': 'Sản lượng & Tiền công', 'ky-ke-toan': 'Kế toán & Giá thành' };
+
+// Thanh thao tác dưới cùng trên điện thoại, theo vai trò (mục 10)
+const BOTTOM = {
+  nhan_vien: [['Ký nhận VT', 'kho', I.sign], ['Sản lượng', 'san-luong', I.bar], ['Cảnh báo', 'canh-bao', I.bell], ['Báo lỗi QC', 'qc', I.shield]],
+  quan_ly_xuong: [['Giao việc', 'giao-viec', I.users], ['Nghiệm thu', 'san-luong', I.ok], ['Cảnh báo', 'canh-bao', I.bell], ['Chứng từ', 'phe-duyet', I.file]],
+  giam_doc: [['Cảnh báo', 'canh-bao', I.bell], ['Phê duyệt', 'phe-duyet', I.ok], ['Báo cáo', 'bao-cao', I.file], ['Ủy quyền', 'uy-quyen', I.lock]],
+  kho: [['Phiếu kho', 'kho', I.box], ['Tồn kho', 'kho', I.bar], ['Cảnh báo', 'canh-bao', I.bell], ['Danh mục', 'danh-muc', I.file]],
+  quan_tri: [['Tài khoản', 'tai-khoan', I.users], ['Danh mục', 'danh-muc', I.file], ['Cảnh báo', 'canh-bao', I.bell], ['Ủy quyền', 'uy-quyen', I.lock]],
+  ke_toan: [['Kỳ kế toán', 'ky-ke-toan', I.calc], ['Chứng từ', 'phe-duyet', I.file], ['Cảnh báo', 'canh-bao', I.bell], ['Nhật ký', 'nhat-ky', I.lock]],
+  _: [['Cảnh báo', 'canh-bao', I.bell], ['Phê duyệt', 'phe-duyet', I.ok], ['Giao việc', 'giao-viec', I.users], ['Sản lượng', 'san-luong', I.bar]]
+};
+
+function route() { return (location.hash.replace(/^#\/?/, '') || 'canh-bao').split('?')[0]; }
+
+function renderMenu() {
+  const cur = route(), ul = $('#menu'); ul.replaceChildren();
+  for (const m of MENU) {
+    const active = m.route === cur || (m.subs || []).some(s => s[1] === cur);
+    const href = '#/' + (m.route || m.subs[0][1]);
+    ul.append(h('li', {}, h('a', { href, class: active ? 'on' : '', title: m.label }, svg(m.icon), h('span', {}, m.label)),
+      active && m.subs ? h('ul', { class: 'sub' }, m.subs.map(([l, r]) => h('li', {}, h('a', { href: '#/' + r, class: r === cur ? 'on' : '' }, l)))) : null));
+  }
+  const bb = $('#bottomBar'); bb.replaceChildren();
+  for (const [l, r, d] of (BOTTOM[state.me.role] || BOTTOM._)) bb.append(h('a', { href: '#/' + r, class: r === cur ? 'on' : '' }, svg(d, 20), l));
+  $('#shell').classList.toggle('collapsed', !!prefs.collapsed);
+  $('#toggleSide').textContent = prefs.collapsed ? '»' : '« Thu gọn menu';
+}
+
+function renderHeader() {
+  const me = state.me;
+  $('#meName').textContent = me.user.full_name;
+  $('#meScope').textContent = me.roleLabel + ' · ' + me.scope;
+  $('#avatar').textContent = me.user.full_name.split(' ').slice(-2).map(w => w[0]).join('').toUpperCase();
+  const sel = $('#roleSelect'); sel.replaceChildren(...me.roles.map(r => h('option', { value: r.role }, r.label)));
+  sel.value = me.role;
+}
+
+// ---------- Trang: Cảnh báo ----------
+const ALERT_COLS = [
+  ['code', 'Mã'], ['priority_label', 'Ưu tiên'], ['group_label', 'Nhóm'], ['content', 'Nội dung'], ['target', 'Đối tượng'], ['impact', 'Mức ảnh hưởng'],
+  ['workshop_code', 'Xưởng'], ['due', 'Hạn xử lý'], ['assignee_name', 'Phụ trách'], ['est_value', 'Giá trị ước tính', true], ['status', 'Trạng thái']
+];
+const STATUS = { moi: 'Mới', dang_xu_ly: 'Đang xử lý', cho_phe_duyet: 'Chờ phê duyệt', da_dong: 'Đã đóng', nhap: 'Nháp', cho_duyet: 'Chờ duyệt', da_duyet: 'Đã duyệt', tu_choi: 'Từ chối',
+  hieu_luc: 'Hiệu lực', het_hieu_luc: 'Hết hiệu lực', cho_ky_nhan: 'Chờ ký nhận', da_ky_nhan: 'Đã ký nhận', cho_nghiem_thu: 'Chờ nghiệm thu', da_nghiem_thu: 'Đã nghiệm thu' };
+const af = { q: '', priority: '', due: '', workshop: '', group: '', page: 1 };
+
+function dueCell(a) {
+  if (a.due_in_days == null) return h('span', { class: 'muted' }, 'Không có hạn');
+  if (a.due_in_days < 0) return h('span', { class: 'overdue' }, `Quá hạn ${-a.due_in_days} ngày`);
+  if (a.due_in_days === 0) return h('span', { class: 'today' }, 'Hôm nay');
+  return `${a.due_date.split('-').reverse().slice(0, 2).join('/')} · còn ${a.due_in_days} ngày`;
+}
+
+async function pageAlerts(root) {
+  const pageSize = [20, 15, 10][prefs.density];
+  document.documentElement.style.setProperty('--rowpad', ['5px', '9px', '13px'][prefs.density]);
+  const qs = new URLSearchParams({ ...af, pageSize });
+  const [data, workshops] = await Promise.all([api('/api/alerts?' + qs), api('/api/workshops')]);
+  // Chỉ những cột máy chủ cho phép mới có trong danh sách chọn cột
+  const allowed = ALERT_COLS.filter(c => !c[2] || data.sensitive);
+  const order = (prefs.order || ALERT_COLS.map(c => c[0])).map(k => allowed.find(c => c[0] === k)).filter(Boolean);
+  for (const c of allowed) if (!order.includes(c)) order.push(c);
+  const cols = order.filter(c => !prefs.hidden.includes(c[0]));
+  const rerender = () => render();
+  const setF = (k) => (e) => { af[k] = e.target.value; af.page = 1; rerender(); };
+
+  const k = data.kpi;
+  const kpiCard = h('section', { class: 'card', 'aria-label': 'Chỉ số' },
+    h('div', { class: 'card-head' }, h('h2', {}, 'Chỉ số theo phạm vi: ' + state.me.scope),
+      h('button', { class: 'btn link', type: 'button', onclick: () => { prefs.kpiOpen = !prefs.kpiOpen; savePrefs(); rerender(); } }, prefs.kpiOpen ? 'Thu gọn KPI' : 'Mở rộng KPI')),
+    prefs.kpiOpen ? h('div', { class: 'kpis' }, [['Tổng cảnh báo', k.total, '#0B2545'], ['Khẩn cấp', k.urgent, '#B42318'], ['Quá hạn', k.overdue, '#B42318'], ['Đến hạn hôm nay', k.today, '#A4400A'], ['Chờ phê duyệt', k.waiting_approval, '#1F5FBF']]
+      .map(([l, v, c]) => h('div', { class: 'kpi' }, h('span', { class: 'muted small' }, l), h('b', { style: 'color:' + c }, v)))) : null);
+
+  const tabs = h('div', { class: 'tabs', role: 'tablist' }, [['', 'Tất cả', k.total], ...Object.entries(data.groups).map(([g, l]) => [g, l, data.groupCounts[g]])]
+    .map(([g, l, n]) => h('button', { type: 'button', role: 'tab', class: 'tab' + (af.group === g ? ' on' : ''), onclick: () => { af.group = g; af.page = 1; rerender(); } }, l, h('span', { class: 'n' }, n))));
+
+  const sel = (key, opts) => { const s = h('select', { onchange: setF(key) }, opts.map(([v, l]) => h('option', { value: v }, l))); s.value = af[key]; return s; };
+  const search = h('input', { type: 'search', placeholder: 'Mã, nội dung, đối tượng…', value: af.q });
+  search.addEventListener('change', setF('q'));
+  const filters = h('section', { class: 'card filters', 'aria-label': 'Bộ lọc' },
+    h('label', { class: 'grow' }, 'Tìm kiếm', search),
+    h('label', {}, 'Mức ưu tiên', sel('priority', [['', 'Tất cả'], ['0', 'Khẩn cấp'], ['1', 'Cao'], ['2', 'Trung bình'], ['3', 'Thấp']])),
+    h('label', {}, 'Hạn xử lý', sel('due', [['', 'Tất cả'], ['0', 'Quá hạn'], ['1', 'Hôm nay'], ['2', 'Còn hạn'], ['3', 'Không có hạn']])),
+    h('label', {}, 'Xưởng', sel('workshop', [['', 'Trong phạm vi']].concat(workshops.map(w => [w.code, `${w.code} · ${w.name}`])))),
+    h('button', { class: 'btn', type: 'button', onclick: () => { const name = prompt('Tên bộ lọc:', 'Bộ lọc ' + (prefs.filters.length + 1)); if (!name) return; prefs.filters.push({ name, f: { ...af, page: 1 } }); savePrefs(); rerender(); } }, 'Lưu bộ lọc'),
+    h('button', { class: 'btn', type: 'button', onclick: () => { Object.assign(af, { q: '', priority: '', due: '', workshop: '', group: '', page: 1 }); rerender(); } }, 'Xóa lọc'),
+    h('div', { class: 'saved' }, 'Bộ lọc đã lưu:', prefs.filters.length ? prefs.filters.map(s => h('button', { class: 'chip', type: 'button', onclick: () => { Object.assign(af, s.f); rerender(); } }, s.name)) : h('span', {}, 'chưa có')));
+
+  let panelOpen = false;
+  const panel = h('div', { class: 'colpanel', hidden: true }, h('p', { class: 'muted small', style: 'margin:0 4px 6px' }, 'Chỉ hiện các cột được phép xem'),
+    order.map(([key, label], i) => h('div', {},
+      h('input', { type: 'checkbox', id: 'c-' + key, checked: !prefs.hidden.includes(key), onchange: () => { prefs.hidden = prefs.hidden.includes(key) ? prefs.hidden.filter(x => x !== key) : prefs.hidden.concat(key); savePrefs(); rerender(); } }),
+      h('label', { for: 'c-' + key }, label),
+      h('button', { class: 'btn', type: 'button', 'aria-label': 'Đưa cột lên', style: 'height:28px;padding:0 8px', onclick: () => { if (!i) return; const o = order.map(c => c[0]); [o[i - 1], o[i]] = [o[i], o[i - 1]]; prefs.order = o; savePrefs(); rerender(); } }, '↑'))));
+
+  const cell = (a, key) => {
+    if (key === 'priority_label') return h('td', {}, h('span', { class: 'pill p' + a.priority }, a.priority_label));
+    if (key === 'due') return h('td', {}, dueCell(a));
+    if (key === 'code') return h('td', {}, h('strong', { style: 'color:#1F5FBF' }, a.code));
+    if (key === 'est_value') return h('td', { class: 'num' }, fmtMoney(a.est_value));
+    if (key === 'status') return h('td', { class: 'muted' }, STATUS[a.status] || a.status);
+    return h('td', { class: key === 'content' ? 'wrap' : '' }, a[key] ?? '');
+  };
+  const table = h('table', { class: 'cards' },
+    h('thead', {}, h('tr', {}, cols.map(c => h('th', { scope: 'col' }, c[1])))),
+    h('tbody', {}, data.items.map(a => h('tr', {}, cols.map(c => { const td = cell(a, c[0]); td.setAttribute('data-label', c[1]); return td; })))));
+
+  const pager = h('div', { class: 'pager' },
+    h('span', {}, data.total ? `Hiển thị ${(data.page - 1) * data.pageSize + 1}–${Math.min(data.total, data.page * data.pageSize)} / ${data.total} · ${data.pageSize} dòng/trang` : '0 kết quả'),
+    h('div', { style: 'display:flex;gap:4px;flex-wrap:wrap' },
+      h('button', { class: 'btn', type: 'button', 'aria-label': 'Trang trước', onclick: () => { af.page = Math.max(1, data.page - 1); rerender(); } }, '‹'),
+      Array.from({ length: data.pages }, (_, i) => h('button', { class: 'btn' + (i + 1 === data.page ? ' on' : ''), type: 'button', onclick: () => { af.page = i + 1; rerender(); } }, i + 1)),
+      h('button', { class: 'btn', type: 'button', 'aria-label': 'Trang sau', onclick: () => { af.page = Math.min(data.pages, data.page + 1); rerender(); } }, '›')));
+
+  const canExport = state.me.actions.includes('export');
+  const listCard = h('section', { class: 'card', style: 'position:relative', 'aria-label': 'Danh sách cảnh báo' },
+    h('div', { class: 'card-head' },
+      h('span', { class: 'muted small', style: 'flex:1 1 260px' }, 'Sắp xếp: Khẩn cấp → Thấp · Quá hạn nhiều nhất → Hôm nay → Hạn gần → Hạn xa → Không có hạn · Mã'),
+      h('div', { class: 'seg', role: 'group', 'aria-label': 'Mật độ bảng' }, ['Gọn', 'Vừa', 'Rộng'].map((l, i) => h('button', { type: 'button', class: prefs.density === i ? 'on' : '', onclick: () => { prefs.density = i; af.page = 1; savePrefs(); rerender(); } }, l))),
+      h('button', { class: 'btn', type: 'button', onclick: () => { panelOpen = !panelOpen; panel.hidden = !panelOpen; } }, 'Cột hiển thị'),
+      canExport ? h('button', { class: 'btn', type: 'button', onclick: async () => {
+        try {
+          const csv = await api('/api/alerts/export.csv?' + new URLSearchParams(af));
+          const a = h('a', { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })), download: 'canh-bao.csv' });
+          document.body.append(a); a.click(); a.remove();
+        } catch (err) { toast(err.message, true); }
+      } }, 'Xuất Excel (CSV)') : null,
+      h('button', { class: 'btn', type: 'button', onclick: () => { savePrefs(); toast('Đã lưu cấu hình cá nhân'); } }, 'Lưu cấu hình'),
+      h('button', { class: 'btn link', type: 'button', onclick: () => { const f = prefs.filters; prefs = { ...DEFAULT_PREFS, filters: f }; savePrefs(); renderMenu(); rerender(); toast('Đã khôi phục mặc định'); } }, 'Khôi phục mặc định')),
+    panel, h('div', { class: 'scroll' }, table), data.items.length ? null : h('p', { class: 'empty' }, 'Không có cảnh báo trong phạm vi và bộ lọc hiện tại.'), pager);
+
+  root.replaceChildren(kpiCard, tabs, filters, listCard,
+    h('p', { class: 'muted small', style: 'margin:0' }, data.sensitive ? 'KPI, số đếm theo nhóm, kết quả lọc và phân trang tính trên cùng một phạm vi dữ liệu.' : 'Vai trò này không được xem giá trị tài chính: máy chủ không trả về trường “Giá trị ước tính”.'));
+}
+
+// ---------- Trang: Phê duyệt chứng từ ----------
+const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
+
+async function pageDocs(root) {
+  const docs = await api('/api/documents');
+  const showValue = docs.some(d => 'value' in d);
+  const act = (d, kind) => async (e) => {
+    const btn = e.currentTarget; if (btn.disabled) return;
+    let body = {};
+    if (kind === 'reject') { const reason = prompt('Lý do từ chối (bắt buộc):'); if (!reason) return; body = { reason }; }
+    if (!confirm(`${kind === 'approve' ? 'Phê duyệt' : 'Từ chối'} chứng từ ${d.code}?\n${d.title}${showValue ? '\nGiá trị: ' + fmtMoney(d.value) : ''}`)) return;
+    btn.disabled = true; btn.textContent = 'Đang ghi nhận…';
+    try {
+      const r = await api(`/api/documents/${d.id}/${kind}`, { method: 'POST', key: d._key || (d._key = newKey()), body });
+      toast(kind === 'approve' ? `Đã phê duyệt ${d.code}${r.delegation ? ' theo ủy quyền ' + r.delegation : ''}` : `Đã từ chối ${d.code}`);
+      render();
+    } catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = kind === 'approve' ? 'Phê duyệt' : 'Từ chối'; }
+  };
+  const head = ['Mã', 'Nội dung', 'Xưởng', 'Kỳ', 'Người tạo'].concat(showValue ? ['Giá trị', 'Giá vốn'] : []).concat(['Trạng thái', 'Thao tác']);
+  root.replaceChildren(h('section', { class: 'card' },
+    h('div', { class: 'card-head' }, h('h2', {}, 'Chứng từ trong phạm vi'), h('span', { class: 'muted small' }, 'Người phê duyệt phải khác người tạo và người kiểm tra · kiểm tra hạn mức, ủy quyền, khóa kỳ tại máy chủ')),
+    h('div', { class: 'scroll' }, h('table', { class: 'cards' },
+      h('thead', {}, h('tr', {}, head.map(x => h('th', { scope: 'col' }, x)))),
+      h('tbody', {}, docs.map(d => h('tr', {},
+        h('td', { 'data-label': 'Mã' }, h('strong', {}, d.code)), h('td', { class: 'wrap', 'data-label': 'Nội dung' }, d.title), h('td', { 'data-label': 'Xưởng' }, d.workshop_code), h('td', { 'data-label': 'Kỳ' }, d.period),
+        h('td', { 'data-label': 'Người tạo' }, d.created_by_name),
+        showValue ? h('td', { class: 'num', 'data-label': 'Giá trị' }, fmtMoney(d.value)) : null, showValue ? h('td', { class: 'num', 'data-label': 'Giá vốn' }, fmtMoney(d.cost_price)) : null,
+        h('td', { 'data-label': 'Trạng thái' }, h('span', { class: 'pill ' + (d.status === 'da_duyet' ? 'ok' : d.status === 'tu_choi' ? 'p0' : d.status === 'cho_duyet' ? 'p1' : 'off') }, STATUS[d.status])),
+        h('td', { 'data-label': 'Thao tác' }, d.status === 'cho_duyet' ? h('div', { style: 'display:flex;gap:6px' },
+          h('button', { class: 'btn danger', type: 'button', onclick: act(d, 'reject') }, 'Từ chối'), h('button', { class: 'btn primary', type: 'button', onclick: act(d, 'approve') }, 'Phê duyệt')) : '—'))))))));
+}
+
+// ---------- Trang: Ủy quyền ----------
+async function pageDelegations(root) {
+  const rows = await api('/api/delegations');
+  const f = h('form', { class: 'form-grid' },
+    h('label', {}, 'ID người được ủy quyền', h('input', { name: 'to_user', type: 'number', required: true })),
+    h('label', {}, 'Phạm vi nghiệp vụ', h('select', { name: 'doc_type' }, h('option', { value: 'xuat_vat_tu' }, 'Phê duyệt xuất vật tư'))),
+    h('label', {}, 'Hạn mức (₫)', h('input', { name: 'approval_limit', type: 'number', min: 0, required: true })),
+    h('label', {}, 'Bắt đầu', h('input', { name: 'starts_at', type: 'datetime-local', required: true })),
+    h('label', {}, 'Kết thúc', h('input', { name: 'ends_at', type: 'datetime-local', required: true })),
+    h('label', {}, 'Lý do', h('input', { name: 'reason', required: true })),
+    h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Tạo ủy quyền')));
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault(); const v = Object.fromEntries(new FormData(f));
+    v.starts_at = new Date(v.starts_at).toISOString(); v.ends_at = new Date(v.ends_at).toISOString();
+    try { const r = await api('/api/delegations', { method: 'POST', body: v }); toast('Đã tạo ' + r.code); render(); } catch (err) { toast(err.message, true); }
+  });
+  const d = (s) => new Date(s).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' });
+  root.replaceChildren(
+    h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Tạo ủy quyền'), h('span', { class: 'muted small' }, 'Không vượt quyền của bạn · không dùng để tự duyệt · tự hết hiệu lực khi hết hạn')), f),
+    h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Danh sách ủy quyền')),
+      h('div', { class: 'scroll' }, h('table', { class: 'cards' },
+        h('thead', {}, h('tr', {}, ['Mã', 'Người ủy quyền', 'Người được ủy quyền', 'Phạm vi', 'Hạn mức', 'Thời gian', 'Lý do', 'Trạng thái'].map(x => h('th', { scope: 'col' }, x)))),
+        h('tbody', {}, rows.map(r => h('tr', {}, h('td', { 'data-label': 'Mã' }, h('strong', {}, r.code)), h('td', { 'data-label': 'Người ủy quyền' }, r.from_name), h('td', { 'data-label': 'Người được ủy quyền' }, r.to_name),
+          h('td', { 'data-label': 'Phạm vi' }, r.doc_type), h('td', { class: 'num', 'data-label': 'Hạn mức' }, fmtMoney(r.approval_limit)), h('td', { 'data-label': 'Thời gian' }, d(r.starts_at) + ' – ' + d(r.ends_at)),
+          h('td', { 'data-label': 'Lý do' }, r.reason), h('td', { 'data-label': 'Trạng thái' }, h('span', { class: 'pill ' + (r.status === 'hieu_luc' ? 'ok' : 'off') }, STATUS[r.status])))))))));
+}
+
+// ---------- Trang: Nhật ký ----------
+async function pageAudit(root) {
+  const rows = await api('/api/audit?limit=200');
+  root.replaceChildren(h('section', { class: 'card' },
+    h('div', { class: 'card-head' }, h('h2', {}, 'Nhật ký kiểm soát'), h('span', { class: 'muted small' }, 'Chỉ đọc · không sửa, không xóa')),
+    h('div', { class: 'scroll' }, h('table', { class: 'cards' },
+      h('thead', {}, h('tr', {}, ['Thời gian', 'Tài khoản', 'Hành động', 'Đối tượng', 'Nội dung thay đổi', 'Lý do'].map(x => h('th', { scope: 'col' }, x)))),
+      h('tbody', {}, rows.map(r => h('tr', {}, h('td', { 'data-label': 'Thời gian' }, new Date(r.at).toLocaleString('vi-VN')), h('td', { 'data-label': 'Tài khoản' }, r.username || 'Hệ thống'),
+        h('td', { 'data-label': 'Hành động' }, r.action), h('td', { 'data-label': 'Đối tượng' }, [r.object_type, r.object_code].filter(Boolean).join(' · ')),
+        h('td', { class: 'wrap', 'data-label': 'Nội dung' }, r.changes || ''), h('td', { 'data-label': 'Lý do' }, r.reason || ''))))))));
+}
+
+// ---------- Trang: Giao việc / Sản lượng / Kỳ kế toán ----------
+function txButton(label, url, okMsg) {
+  let key = null;
+  return h('button', { class: 'btn primary', type: 'button', onclick: async (e) => {
+    const b = e.currentTarget; if (b.disabled) return;
+    if (!confirm(label + '?')) return;
+    b.disabled = true; b.textContent = 'Đang ghi nhận…'; key = key || newKey();
+    try { await api(url, { method: 'POST', key }); toast(okMsg); render(); } catch (err) { toast(err.message, true); b.disabled = false; b.textContent = label; }
+  } }, label);
+}
+async function pageTasks(root) {
+  const rows = await api('/api/tasks');
+  root.replaceChildren(h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Nhiệm vụ'), h('span', { class: 'muted small' }, 'Chỉ người nhận được ký nhận')),
+    rows.length ? h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Mã', 'Nội dung', 'Trạng thái', 'Thao tác'].map(x => h('th', { scope: 'col' }, x)))),
+      h('tbody', {}, rows.map(t => h('tr', {}, h('td', { 'data-label': 'Mã' }, t.code), h('td', { class: 'wrap', 'data-label': 'Nội dung' }, t.title), h('td', { 'data-label': 'Trạng thái' }, STATUS[t.status]),
+        h('td', { 'data-label': 'Thao tác' }, t.status === 'cho_ky_nhan' ? txButton('Ký nhận', `/api/tasks/${t.id}/sign`, 'Đã ký nhận ' + t.code) : '—')))))) : h('p', { class: 'empty' }, 'Không có nhiệm vụ.')));
+}
+async function pageReports(root) {
+  const rows = await api('/api/reports');
+  root.replaceChildren(h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Báo cáo sản lượng'), h('span', { class: 'muted small' }, 'Người báo cáo không tự nghiệm thu')),
+    rows.length ? h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Mã', 'Lệnh SX', 'Sản lượng', 'Trạng thái', 'Thao tác'].map(x => h('th', { scope: 'col' }, x)))),
+      h('tbody', {}, rows.map(r => h('tr', {}, h('td', { 'data-label': 'Mã' }, r.code), h('td', { 'data-label': 'Lệnh SX' }, r.order_code), h('td', { class: 'num', 'data-label': 'Sản lượng' }, r.quantity.toLocaleString('vi-VN')),
+        h('td', { 'data-label': 'Trạng thái' }, STATUS[r.status]), h('td', { 'data-label': 'Thao tác' }, r.status === 'cho_nghiem_thu' && state.me.actions.includes('accept') ? txButton('Nghiệm thu', `/api/reports/${r.id}/accept`, 'Đã nghiệm thu ' + r.code) : '—')))))) : h('p', { class: 'empty' }, 'Không có báo cáo.')));
+}
+async function pagePeriods(root) {
+  const rows = await api('/api/periods'); const canLock = state.me.actions.includes('lock');
+  const act = (p, kind) => async () => {
+    const body = {}; if (kind === 'unlock') { body.reason = prompt('Lý do mở lại kỳ (bắt buộc):'); if (!body.reason) return; }
+    try { await api(`/api/periods/${p}/${kind}`, { method: 'POST', body }); toast(kind === 'lock' ? 'Đã khóa kỳ ' + p : 'Đã mở lại kỳ ' + p); render(); } catch (err) { toast(err.message, true); }
+  };
+  root.replaceChildren(h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Kỳ kế toán'), h('span', { class: 'muted small' }, 'Không sửa trực tiếp chứng từ thuộc kỳ đã khóa')),
+    h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Kỳ', 'Trạng thái', 'Thao tác'].map(x => h('th', { scope: 'col' }, x)))),
+      h('tbody', {}, rows.map(p => h('tr', {}, h('td', {}, p.period), h('td', {}, h('span', { class: 'pill ' + (p.locked ? 'off' : 'ok') }, p.locked ? 'Đã khóa' : 'Đang mở')),
+        h('td', {}, canLock ? h('button', { class: 'btn', type: 'button', onclick: act(p.period, p.locked ? 'unlock' : 'lock') }, p.locked ? 'Mở lại kỳ' : 'Khóa kỳ') : '—'))))))));
+}
+function pageSoon(root, title) {
+  root.replaceChildren(h('section', { class: 'card' }, h('p', { class: 'empty' }, `Phân hệ “${title}” sẽ triển khai sau khi bộ khung giao diện, phân quyền và logic kiểm soát dùng chung đạt kiểm thử (Quy chuẩn V2.1, mục 13).`)));
+}
+
+const PAGES = { 'kho': pageStock, 'danh-muc': pageCatalog, 'tai-khoan': pageUsers, 'doi-mat-khau': pagePassword, 'canh-bao': pageAlerts, 'phe-duyet': pageDocs, 'uy-quyen': pageDelegations, 'nhat-ky': pageAudit, 'giao-viec': pageTasks, 'san-luong': pageReports, 'ky-ke-toan': pagePeriods, 'dieu-hanh': pageAlerts };
+
+async function render() {
+  if (state.me && state.me.mustChangePassword && route() !== 'doi-mat-khau') { location.hash = '#/doi-mat-khau'; return; }
+  const r = route(), root = $('#page');
+  const label = TITLES[r] || (MENU.find(m => m.route === r) || MENU.flatMap(m => (m.subs || []).map(s => ({ label: s[0], route: s[1] }))).find(m => m.route === r) || { label: 'Tổng quan' }).label;
+  $('#pageTitle').textContent = label;
+  const parent = MENU.find(m => (m.subs || []).some(s => s[1] === r));
+  $('#crumb').textContent = parent ? parent.label + ' / ' + label : label;
+  renderMenu();
+  try { await (PAGES[r] ? PAGES[r](root) : pageSoon(root, label)); }
+  catch (e) { if (e.status !== 401) root.replaceChildren(h('section', { class: 'card' }, h('p', { class: 'empty' }, e.message))); }
+}
+
+async function boot() {
+  try { state.me = await api('/api/me'); } catch { return; }
+  state.role = state.me.role; localStorage.setItem('kf_role', state.role);
+  prefs = loadPrefs();
+  stockTab = null;
+  $('#login').hidden = true; $('#shell').hidden = false;
+  renderHeader();
+  if (state.me.mustChangePassword && route() !== 'doi-mat-khau') { location.hash = '#/doi-mat-khau'; return; }
+  render();
+}
+function showLogin() { $('#shell').hidden = true; $('#login').hidden = false; }
+
+$('#loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault(); $('#loginError').textContent = '';
+  const v = Object.fromEntries(new FormData(e.target));
+  try { await api('/api/login', { method: 'POST', body: v }); state.role = ''; boot(); } catch (err) { $('#loginError').textContent = err.message; }
+});
+$('#roleSelect').addEventListener('change', (e) => { state.role = e.target.value; localStorage.setItem('kf_role', state.role); af.workshop = ''; boot(); });
+$('#toggleSide').addEventListener('click', () => { prefs.collapsed = !prefs.collapsed; savePrefs(); renderMenu(); });
+$('#logout').addEventListener('click', async () => { try { await api('/api/logout', { method: 'POST' }); } catch {} localStorage.removeItem('kf_role'); showLogin(); });
+window.addEventListener('hashchange', render);
+if (window.KF_DEMO) {
+  const hint = $('#demoHint'); if (hint) hint.hidden = false;
+  const reset = $('#demoReset'); if (reset) { reset.hidden = false; reset.addEventListener('click', async () => { if (!confirm('Đặt lại toàn bộ dữ liệu mẫu?')) return; await api('/api/demo/reset', { method: 'POST' }); localStorage.removeItem('kf_role'); location.reload(); }); }
+}
+boot().then(() => { if (!state.me) showLogin(); });

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>King Fishing ERP · Quản trị sản xuất</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="login" class="login" hidden>
+  <form id="loginForm" class="login-card">
+    <div class="brand"><span class="logo">KF</span><div><strong>KING FISHING</strong><small>ERP · Quản trị sản xuất</small></div></div>
+    <label>Tên đăng nhập<input name="username" autocomplete="username" required></label>
+    <label>Mật khẩu<input name="password" type="password" autocomplete="current-password" required></label>
+    <p id="loginError" class="error" role="alert"></p>
+    <button class="btn primary" type="submit">Đăng nhập</button>
+    <div id="demoHint" class="demo-hint" hidden>
+      <strong>Bản trình diễn · dữ liệu mẫu</strong>
+      Mật khẩu cho mọi tài khoản: <code>demo</code><br>
+      <code>hung</code> Giám đốc (kiêm QL xưởng, kế toán) · <code>ha</code> Phó GĐ được ủy quyền · <code>tung</code> QL xưởng X01 ·
+      <code>chau</code> Kế toán + Thủ kho · <code>an</code> Nhân viên SX · <code>bao</code> Trưởng phòng · <code>admin</code> Quản trị
+    </div>
+  </form>
+</div>
+
+<div id="shell" class="shell" hidden>
+  <nav id="side" class="side" aria-label="Menu chính">
+    <div class="brand"><span class="logo">KF</span><div class="txt"><strong>KING FISHING</strong><small>ERP · Quản trị sản xuất</small></div></div>
+    <ul id="menu"></ul>
+    <button id="toggleSide" class="side-toggle" type="button" aria-label="Thu gọn hoặc mở rộng menu">« Thu gọn menu</button>
+  </nav>
+  <main class="content">
+    <header class="top">
+      <div class="title"><span id="crumb" class="muted small"></span><h1 id="pageTitle"></h1></div>
+      <label class="role">Vai trò đang dùng <select id="roleSelect"></select></label>
+      <div class="me"><span id="avatar" class="avatar"></span><div><strong id="meName"></strong><span id="meScope" class="muted small"></span></div></div>
+      <a class="btn link" href="#/doi-mat-khau" style="display:inline-flex;align-items:center;text-decoration:none">Đổi mật khẩu</a>
+      <button id="demoReset" class="btn link" type="button" hidden>Đặt lại dữ liệu mẫu</button>
+      <button id="logout" class="btn link" type="button">Đăng xuất</button>
+    </header>
+    <div id="page" class="page"></div>
+  </main>
+  <nav id="bottomBar" class="bottom" aria-label="Thanh thao tác chính"></nav>
+</div>
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="demo-api.js"></script>
+<script src="modules.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
