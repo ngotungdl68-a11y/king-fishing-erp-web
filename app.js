@@ -78,9 +78,14 @@ const svg = (d, s = 18) => h('span', { html: `<svg width="${s}" height="${s}" vi
 
 // 12 nhóm theo đề xuất V2.2 (tên các nhóm ngoài 02 chờ chủ doanh nghiệp xác nhận)
 const MENU = [
-  { label: '01. Tổng quan', icon: I.home, subs: [['Bảng điều hành', 'dieu-hanh'], ['Cảnh báo & nhắc việc', 'canh-bao'], ['Phê duyệt chờ xử lý', 'phe-duyet'], ['Lịch công việc', 'lich']] },
+  // Mọi nhóm và mục con có hai dòng: tên + mô tả ngắn (mô tả nhóm 02 theo đặc tả; các nhóm khác chờ chủ doanh nghiệp duyệt câu chữ)
+  { label: '01. Tổng quan', desc: 'Tình hình chung và việc cần xử lý', icon: I.home, subs: [
+    ['Bảng điều hành', 'dieu-hanh', 'Xem nhanh sản xuất và việc chờ xử lý'],
+    ['Cảnh báo & nhắc việc', 'canh-bao', 'Theo dõi và xử lý các cảnh báo'],
+    ['Phê duyệt chờ xử lý', 'phe-duyet', 'Lệnh, kế hoạch, chứng từ chờ duyệt'],
+    ['Lịch công việc', 'lich', 'Việc và hạn xử lý theo ngày']] },
   // Nhóm 02 theo V2.3, mô tả cập nhật V2.4: 10 mục con, mỗi mục hai dòng (tên + mô tả đúng bảng mục 2 của đặc tả). Không có menu "Thành phẩm" riêng.
-  { label: '02. Kế hoạch & Sản xuất', desc: 'Lập kế hoạch và điều hành sản xuất', icon: I.cal, subs: [
+  { label: '02. Kế hoạch & Sản xuất', desc: 'Lập kế hoạch và điều hành sản xuất', icon: I.cal, numbered: true, subs: [
     ['Kế hoạch sản xuất', 'ke-hoach', 'Sản xuất mặt hàng gì, bao nhiêu, khi nào'],
     ['Lệnh sản xuất', 'lenh-sx', 'Lập và quản lý từng lệnh sản xuất'],
     ['Lịch sản xuất', 'lich-sx', 'Sắp xếp lịch theo từng nhóm sản xuất'],
@@ -91,16 +96,20 @@ const MENU = [
     ['Yêu cầu nhập thành phẩm', 'nhap-tp', 'Bàn giao sản phẩm đạt chất lượng về kho'],
     ['Tiến độ sản xuất', 'tien-do', 'Theo dõi tiến độ từng nhóm, từng lệnh'],
     ['Thống kê sản xuất', 'thong-ke', 'Tổng hợp kết quả ngày, tuần, tháng']] },
-  { label: '03. Sản phẩm & Nguyên vật liệu', icon: I.clip, route: 'san-pham' },
-  { label: '04. Kho & Vật tư sản xuất', icon: I.box, route: 'kho' },
-  { label: '05. Chất lượng & Hao hụt', icon: I.shield, route: 'qc' },
-  { label: '06. Kỹ thuật & Máy móc', icon: I.gear, route: 'may-moc' },
-  { label: '07. Nhân sự & Đào tạo', icon: I.users, route: 'giao-viec' },
-  { label: '08. Sản lượng & Tiền công', icon: I.bar, route: 'san-luong' },
-  { label: '09. Thương hiệu & OEM', icon: I.tag, route: 'oem' },
-  { label: '10. Giá thành & Giá bán', icon: I.calc, route: 'gia-thanh' },
-  { label: '11. Kế toán & Báo cáo', icon: I.file, route: 'ky-ke-toan' },
-  { label: '12. Hệ thống & Cài đặt', icon: I.lock, subs: [['Danh mục nền', 'danh-muc'], ['Tài khoản & phân quyền', 'tai-khoan'], ['Ủy quyền phê duyệt', 'uy-quyen'], ['Nhật ký kiểm soát', 'nhat-ky']] }
+  { label: '03. Sản phẩm & Nguyên vật liệu', desc: 'SKU, định mức BOM, vật liệu', icon: I.clip, route: 'san-pham' },
+  { label: '04. Kho & Vật tư sản xuất', desc: 'Nhập, xuất, tồn vật tư và hàng', icon: I.box, route: 'kho' },
+  { label: '05. Chất lượng & Hao hụt', desc: 'Kiểm tra QC, hàng lỗi và hao hụt', icon: I.shield, route: 'qc' },
+  { label: '06. Kỹ thuật & Máy móc', desc: 'Quy trình, SOP và bảo trì máy móc', icon: I.gear, route: 'may-moc' },
+  { label: '07. Nhân sự & Đào tạo', desc: 'Nhân viên, kỹ năng và đào tạo', icon: I.users, route: 'giao-viec' },
+  { label: '08. Sản lượng & Tiền công', desc: 'Sản lượng nghiệm thu và tiền công', icon: I.bar, route: 'san-luong' },
+  { label: '09. Thương hiệu & OEM', desc: 'Thương hiệu và hợp đồng OEM', icon: I.tag, route: 'oem' },
+  { label: '10. Giá thành & Giá bán', desc: 'Tính giá thành và xây dựng giá bán', icon: I.calc, route: 'gia-thanh' },
+  { label: '11. Kế toán & Báo cáo', desc: 'Kỳ kế toán, chứng từ và báo cáo', icon: I.file, route: 'ky-ke-toan' },
+  { label: '12. Hệ thống & Cài đặt', desc: 'Danh mục, tài khoản, phân quyền', icon: I.lock, subs: [
+    ['Danh mục nền', 'danh-muc', 'Nhóm, kho, vật tư, khách hàng'],
+    ['Tài khoản & phân quyền', 'tai-khoan', 'Người dùng, vai trò và phạm vi'],
+    ['Ủy quyền phê duyệt', 'uy-quyen', 'Giao quyền duyệt có thời hạn'],
+    ['Nhật ký kiểm soát', 'nhat-ky', 'Lịch sử thao tác, không sửa được']] }
 ];
 const TITLES = { 'kho': 'Kho & Vật tư sản xuất', 'danh-muc': 'Danh mục nền', 'tai-khoan': 'Tài khoản & phân quyền', 'doi-mat-khau': 'Đổi mật khẩu', 'canh-bao': 'Cảnh báo & nhắc việc', 'phe-duyet': 'Phê duyệt chờ xử lý', 'uy-quyen': 'Ủy quyền phê duyệt', 'nhat-ky': 'Nhật ký kiểm soát',
   'ban-thanh-pham': 'Quản lý bán thành phẩm', 'giao-viec': 'Nhân sự & Đào tạo', 'san-luong': 'Sản lượng & Tiền công', 'ky-ke-toan': 'Kế toán & Báo cáo', 'san-pham': 'Sản phẩm & Nguyên vật liệu', 'bao-loi': 'Báo lỗi QC' };
@@ -132,7 +141,7 @@ function renderMenu() {
       onclick: (e) => { e.preventDefault(); e.stopPropagation(); prefs.openGroups[m.label] = !open; savePrefs(); renderMenu(); } }, open ? '▾' : '▸') : null;
     ul.append(h('li', {}, h('a', { href, class: (active ? 'on ' : '') + (m.desc ? 'two' : ''), title: m.label + (m.desc ? ' – ' + m.desc : '') }, svg(m.icon), caption, toggle),
       open ? h('ul', { class: 'sub' }, m.subs.map(([l, r, d], i) => h('li', {}, h('a', { href: '#/' + r, class: (r === cur ? 'on ' : '') + (d ? 'two' : ''), title: d ? l + ' – ' + d : l },
-        h('span', { class: 'mtxt' }, h('span', { class: 'mname' }, (m.desc ? String(i + 1).padStart(2, '0') + '. ' : '') + l), d ? h('small', { class: 'mdesc' }, d) : null))))) : null));
+        h('span', { class: 'mtxt' }, h('span', { class: 'mname' }, (m.numbered ? String(i + 1).padStart(2, '0') + '. ' : '') + l), d ? h('small', { class: 'mdesc' }, d) : null))))) : null));
   }
   const bb = $('#bottomBar'); bb.replaceChildren();
   for (const [l, r, d] of (BOTTOM[state.me.role] || BOTTOM._)) bb.append(h('a', { href: '#/' + r, class: r === cur ? 'on' : '' }, svg(d, 20), l));
