@@ -485,6 +485,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
       qty_per_shift REAL NOT NULL CHECK (qty_per_shift > 0), note TEXT, UNIQUE (team_id, stage_id));`);
         for (const [c, d] of [["function", "TEXT NOT NULL DEFAULT 'vat_tu'"], ["location", "TEXT"], ["owner", "TEXT"], ["keeper_id", "INTEGER"]]) addColumn(db, "warehouses", c, d);
         for (const [c, d] of [["manager_id", "INTEGER"], ["start_date", "TEXT"], ["note", "TEXT"]]) addColumn(db, "plan_lines", c, d);
+        for (const [c, d] of [["alloc_stock", "REAL NOT NULL DEFAULT 0"], ["alloc_wip", "REAL NOT NULL DEFAULT 0"]]) addColumn(db, "plan_lines", c, d);
         addColumn(db, "material_requests", "receiver_id", "INTEGER");
         return db;
       }
@@ -2254,13 +2255,30 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             const elapsed = Math.max(1, C.days(o.start_date || o.created_at.slice(0, 10), C.today()) + 1);
             wip += Math.min(d.missing_qc, Math.floor(mm[o.id].qc_pass / elapsed * (Math.max(0, d.days_left) + 1)));
           }
-          return { available: fg, wip };
+          const used = db.prepare(`SELECT COALESCE(SUM(l.alloc_stock), 0) st, COALESCE(SUM(l.alloc_wip), 0) wp FROM plan_lines l JOIN production_plans p ON p.id = l.plan_id
+      LEFT JOIN production_orders o ON o.id = l.order_id
+      WHERE l.sku_id = ? AND p.status IN ('nhap','cho_duyet','da_duyet') AND (l.order_id IS NULL OR o.status NOT IN ('hoan_thanh','da_dong','huy'))`).get(skuId);
+          return { available: Math.max(0, fg - used.st), wip: Math.max(0, wip - used.wp), total_stock: fg, total_wip: wip, reserved_stock: used.st, reserved_wip: used.wp };
         }
         app.get("/api/production/plans/preview", need("view"), (req, res) => {
           const sku = db.prepare("SELECT k.*, b.name AS brand_name FROM skus k LEFT JOIN brands b ON b.id = k.brand_id WHERE k.id = ?").get(Number(req.query.sku_id));
           if (!sku) return res.status(400).json({ error: "SKU kh\xF4ng h\u1EE3p l\u1EC7." });
           const av = availability(sku.id, req.query.due_date || null), demand = Number(req.query.demand) || 0;
-          res.json({ brand_name: sku.brand_name, unit: sku.unit, no_restock: !!sku.no_restock, available: av.available, wip: av.wip, need: Math.max(0, demand - av.available - av.wip) });
+          const fromStock = Math.min(demand, av.available), fromWip = Math.min(demand - fromStock, av.wip);
+          res.json({
+            brand_name: sku.brand_name,
+            unit: sku.unit,
+            no_restock: !!sku.no_restock,
+            available: av.available,
+            wip: av.wip,
+            reserved_stock: av.reserved_stock,
+            reserved_wip: av.reserved_wip,
+            demand,
+            from_stock: fromStock,
+            from_wip: fromWip,
+            need: Math.max(0, demand - av.available - av.wip),
+            surplus: Math.max(0, av.available + av.wip - demand)
+          });
         });
         app.post("/api/production/plans", need("submit"), idempotent((req) => {
           const b = req.body || {}, lines = Array.isArray(b.lines) ? b.lines : [];
@@ -2292,7 +2310,8 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             const demand = Number(l.demand_qty);
             if (!(demand > 0)) throw new Denied(400, "BAD_QTY", at + "Nhu c\u1EA7u ph\u1EA3i l\u1EDBn h\u01A1n 0.");
             const av = availability(sku.id, l.due_date || null);
-            db.prepare(`INSERT INTO plan_lines (plan_id, sku_id, workshop_id, team_id, demand_qty, available_qty, wip_qty, need_qty, due_date, source, manager_id, start_date, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(pid, sku.id, ws, team ? team.id : null, demand, av.available, av.wip, Math.max(0, demand - av.available - av.wip), l.due_date || null, l.source || "\u0110\u01A1n h\xE0ng", mgr, l.start_date || null, l.note || null);
+            const fromStock = Math.min(demand, av.available), fromWip = Math.min(demand - fromStock, av.wip);
+            db.prepare(`INSERT INTO plan_lines (plan_id, sku_id, workshop_id, team_id, demand_qty, available_qty, wip_qty, need_qty, due_date, source, manager_id, start_date, note, alloc_stock, alloc_wip) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(pid, sku.id, ws, team ? team.id : null, demand, av.available, av.wip, Math.max(0, demand - av.available - av.wip), l.due_date || null, l.source || "\u0110\u01A1n h\xE0ng", mgr, l.start_date || null, l.note || null, fromStock, fromWip);
           });
           audit(db, { user: req.ctx.user, action: "tao_chung_tu", objectType: "production_plan", objectCode: code, changes: { ky: b.period, so_dong: lines.length }, ip: req.ip });
           return { ok: true, code, id: pid };
@@ -3108,6 +3127,64 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             if (i.risk === "nguy_co") x.at_risk++;
           }
           res.json({ by, items: Object.values(g).map((x) => ({ ...x, progress: x.plan > 0 ? Math.round(x.qc_pass / x.plan * 1e3) / 10 : null })), orders: items });
+        });
+        app.get("/api/dashboard", need("view"), (req, res) => {
+          const ctx = req.ctx, me = ctx.user.id, orders = listOrders(ctx, {});
+          const active = orders.filter((o) => !["nhap", "huy", "da_dong", "hoan_thanh"].includes(o.status));
+          const sum = (arr, f) => Math.round(arr.reduce((a, x) => a + (x[f] || 0), 0) * 1e3) / 1e3;
+          const groups = {};
+          for (const o of active) {
+            const k = o.team_name || "Ch\u01B0a g\u1EAFn nh\xF3m", g = groups[k] = groups[k] || { team_id: o.team_id, name: k, orders: 0, plan: 0, qc_pass: 0, late: 0, risk: 0, units: /* @__PURE__ */ new Set() };
+            g.orders++;
+            g.plan += o.plan_qty;
+            g.qc_pass += o.qc_pass;
+            g.units.add(o.unit);
+            if (o.risk === "qua_han") g.late++;
+            if (o.risk === "nguy_co") g.risk++;
+          }
+          const s = scope(ctx), ws = ctx.workshopId;
+          const cnt = (sql, ...p) => db.prepare(`SELECT COUNT(*) n FROM (${sql})`).get(...p).n;
+          const inScope = (alias = "o") => {
+            const x = scope(ctx, alias);
+            return { sql: x.sql, p: x.params };
+          };
+          const o1 = inScope();
+          const mine = {
+            // Việc cần CHÍNH người dùng làm (ký nhận / nhận việc)
+            moves_to_sign: cnt(`SELECT 1 FROM stock_moves WHERE status = 'cho_ky_nhan' AND receiver_id = ?`, me),
+            tasks_to_sign: cnt(`SELECT 1 FROM tasks WHERE status = 'cho_ky_nhan' AND assignee_id = ?`, me),
+            transfers_to_receive: cnt(`SELECT 1 FROM wip_transfers WHERE status = 'cho_nhan' AND receiver_id = ?`, me),
+            // Việc theo quyền của vai trò đang dùng, trong phạm vi, không phải chứng từ của chính mình
+            reports_to_accept: can(ctx, "accept") ? cnt(`SELECT 1 FROM production_reports r JOIN production_orders o ON o.id = r.order_id WHERE r.status = 'cho_nghiem_thu' AND r.reported_by != ? AND ${o1.sql}`, me, ...o1.p) : 0,
+            requests_to_issue: can(ctx, "stock") ? cnt(`SELECT 1 FROM material_requests q JOIN production_orders o ON o.id = q.order_id WHERE q.status = 'cho_kho' AND q.created_by != ? AND COALESCE(q.receiver_id, q.created_by) != ? ${ctx.warehouseId ? "AND q.warehouse_id = " + Number(ctx.warehouseId) : ""} AND ${o1.sql}`, me, me, ...o1.p) : 0,
+            fg_to_confirm: can(ctx, "stock") ? cnt(`SELECT 1 FROM fg_receipts f JOIN production_orders o ON o.id = f.order_id WHERE f.status IN ('cho_kho_xac_nhan','nhap_mot_phan') AND f.requested_by != ? ${ctx.warehouseId ? "AND f.warehouse_id = " + Number(ctx.warehouseId) : ""} AND ${o1.sql}`, me, ...o1.p) : 0,
+            orders_to_approve: can(ctx, "approve") ? orders.filter((o) => o.status === "cho_duyet" && o.created_by !== me).length : 0,
+            plans_to_approve: can(ctx, "approve") ? cnt(`SELECT 1 FROM production_plans WHERE status = 'cho_duyet' AND created_by != ?`, me) : 0,
+            settlements_to_approve: can(ctx, "approve") || can(ctx, "check") ? cnt(`SELECT 1 FROM order_settlements t JOIN production_orders o ON o.id = t.order_id WHERE t.status = 'cho_duyet' AND t.submitted_by != ? AND ${o1.sql}`, me, ...o1.p) : 0,
+            docs_to_approve: can(ctx, "approve") ? cnt(`SELECT 1 FROM documents WHERE status = 'cho_duyet' AND created_by != ? ${ws ? "AND workshop_id = " + Number(ws) : ""}`, me) : 0,
+            wip_diff_to_resolve: can(ctx, "approve") || can(ctx, "check") ? cnt(`SELECT 1 FROM wip_transfers t JOIN wip_lots l ON l.id = t.lot_id JOIN production_orders o ON o.id = l.order_id WHERE t.diff_status = 'cho_xu_ly' AND t.sender_id != ? AND t.receiver_id != ? AND ${o1.sql}`, me, me, ...o1.p) : 0
+          };
+          void s;
+          const wip = W.wipTotals(db, o1.sql, o1.p);
+          res.json({
+            kpi: {
+              active: active.length,
+              late: active.filter((o) => o.risk === "qua_han").length,
+              at_risk: active.filter((o) => o.risk === "nguy_co").length,
+              waiting_material: orders.filter((o) => o.status === "cho_vat_tu").length,
+              waiting_qc: sum(active, "reports_waiting"),
+              // Không cộng số lượng khác đơn vị tính (bộ / cây / cái): đếm số lệnh, số lô
+              waiting_import_orders: active.filter((o) => o.waiting_import > 0).length,
+              missing_orders: active.filter((o) => o.missing_qc > 0).length,
+              wip_lots: wip.lots,
+              wip_hold_lots: db.prepare(`SELECT COUNT(*) n FROM wip_lots l JOIN production_orders o ON o.id = l.order_id WHERE l.status = 'ton' AND l.qc_status != 'dat' AND ${o1.sql}`).get(...o1.p).n,
+              wip_old: wip.old,
+              transit: wip.transit
+            },
+            groups: Object.values(groups).map((g) => ({ ...g, units: [...g.units], progress: g.plan > 0 && g.units.size === 1 ? Math.round(g.qc_pass / g.plan * 1e3) / 10 : null })),
+            attention: active.filter((o) => o.risk).sort((a, b) => (a.risk === "qua_han" ? 0 : 1) - (b.risk === "qua_han" ? 0 : 1) || (a.days_left ?? 0) - (b.days_left ?? 0)).slice(0, 8).map((o) => ({ id: o.id, code: o.code, sku_name: o.sku_name, team_name: o.team_name, unit: o.unit, plan_qty: o.plan_qty, qc_pass: o.qc_pass, missing_qc: o.missing_qc, progress: o.progress, due_date: o.due_date, days_left: o.days_left, risk: o.risk, status_label: o.status_label, manager_name: o.manager_name })),
+            mine
+          });
         });
         app.get("/api/stock/fg-balance", need("view"), (req, res) => {
           const w = ["f.status IN ('da_nhap','nhap_thieu','nhap_mot_phan')"], p = [];

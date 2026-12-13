@@ -281,7 +281,7 @@ async function pagePlans(root) {
     const grp = select('team_id', groups.map(t => [t.id, t.name]), state.me.teamId || (groups[0] || {}).id);
     const sku = h('select', { name: 'sku_id', required: true });
     const mgr = h('select', { name: 'manager_id' });
-    const out = { brand: h('b', {}, '—'), av: h('b', {}, '—'), wip: h('b', {}, '—'), need: h('b', { class: 'need' }, '—'), warn: h('div', { class: 'small', style: 'color:var(--red)' }) };
+    const out = { brand: h('b', {}, '—'), av: h('b', {}, '—'), wip: h('b', {}, '—'), need: h('b', { class: 'need' }, '—'), explain: h('div', { class: 'small muted plan-explain' }), warn: h('div', { class: 'small', style: 'color:var(--red)' }) };
     const demand = h('input', { name: 'demand_qty', type: 'number', min: 1, required: true });
     const due = h('input', { name: 'due_date', type: 'date' });
     const fillSku = () => {
@@ -297,7 +297,12 @@ async function pagePlans(root) {
       try {
         const p = await api(`/api/production/plans/preview?sku_id=${sku.value}&demand=${Number(demand.value) || 0}&due_date=${row.querySelector('input[name=due_date]').value || ''}`);
         out.brand.textContent = p.brand_name || '—'; out.av.textContent = `${nf(p.available)} ${p.unit}`; out.wip.textContent = `${nf(p.wip)} ${p.unit}`;
-        out.need.textContent = demand.value ? `${nf(p.need)} ${p.unit}` : '—';
+        out.need.textContent = demand.value ? `${nf(p.need)} ${p.unit}` : 'Nhập nhu cầu';
+        // Diễn giải từng bước để người lập thấy vì sao số cần sản xuất thêm là bao nhiêu
+        const u = p.unit, rs = (p.reserved_stock || p.reserved_wip) ? ` Đã dành cho kế hoạch khác: tồn ${nf(p.reserved_stock)}, đang sản xuất ${nf(p.reserved_wip)} ${u} (không tính lại).` : '';
+        out.explain.textContent = demand.value
+          ? `Nhu cầu ${nf(p.demand)} ${u} = lấy từ tồn ${nf(p.from_stock)} + từ hàng đang sản xuất ${nf(p.from_wip)} + sản xuất thêm ${nf(p.need)}.` + (p.need === 0 ? ` Tồn và hàng đang sản xuất đã đủ, còn dư ${nf(p.surplus)} ${u}.` : '') + rs
+          : 'Cần sản xuất thêm = nhu cầu − tồn khả dụng − đang sản xuất (đã trừ phần dành cho kế hoạch khác).' + rs;
         out.warn.textContent = p.no_restock ? 'SKU đang xả tồn, không nhập lại: chỉ lập cho mục đích OEM.' : '';
       } catch (e) { out.warn.textContent = e.message; }
     }, 250); };
@@ -309,11 +314,11 @@ async function pagePlans(root) {
         SINGLE() ? h('input', { type: 'hidden', name: 'workshop_id', value: ws[0] ? ws[0].id : '' }) : field('Địa điểm', select('workshop_id', ws.map(w => [w.id, w.code]))),
         field('Ngày bắt đầu', h('input', { name: 'start_date', type: 'date' })), field('Hạn hoàn thành', due), field('Người quản lý', mgr), field('Ghi chú', h('input', { name: 'note' }))),
       h('div', { class: 'plan-calc' },
-        h('div', { class: 'ro' }, h('span', {}, 'Tồn thành phẩm khả dụng'), out.av),
+        h('div', { class: 'ro' }, h('span', {}, 'Tồn thành phẩm khả dụng (chưa phân bổ)'), out.av),
         h('div', { class: 'ro' }, h('span', {}, 'Đang sản xuất, dự kiến đạt đúng hạn, chưa phân bổ'), out.wip),
         h('div', { class: 'ro' }, h('span', {}, 'Cần sản xuất thêm'), out.need),
         lines.children.length ? h('button', { class: 'btn link', type: 'button', onclick: () => row.remove() }, 'Bỏ dòng này') : null),
-      out.warn);
+      out.explain, out.warn);
     lines.append(row);
     fillSku();
   };
@@ -805,4 +810,38 @@ async function pageProducts(root) {
           h('td', { 'data-label': '' }, h('button', { class: 'btn', type: 'button', onclick: () => showBom(k) }, 'Xem BOM')))))))),
     bomBox);
   if (skuOpen) { const k = d.skus.find(x => x.id === skuOpen); if (k) showBom(k); }
+}
+
+// ---------- 01. Tổng quan → Bảng điều hành ----------
+// Khác "Cảnh báo & nhắc việc" (danh sách cảnh báo đầy đủ để xử lý): đây là màn hình nhìn nhanh tình hình sản xuất
+// và những việc đang chờ chính người dùng, mỗi ô dẫn tới đúng màn hình để làm.
+async function pageDashboard(root) {
+  const [d, al] = await Promise.all([api('/api/dashboard'), api('/api/alerts?pageSize=5&priority=0').catch(() => null)]);
+  const k = d.kpi, my = d.mine;
+  const kpi = (label, v, cls, href, note) => h('a', { class: 'kpi ' + (cls || ''), href: href || null, style: 'text-decoration:none;color:inherit' }, h('span', { class: 'muted small' }, label), h('b', {}, nf(v)), note ? h('small', {}, note) : null);
+  const TODO = [
+    ['moves_to_sign', 'Phiếu vật tư chờ tôi ký nhận', 'kho'], ['tasks_to_sign', 'Việc được giao chờ tôi nhận', 'phan-cong'], ['transfers_to_receive', 'Bán thành phẩm chờ tôi ký nhận', 'ban-thanh-pham'],
+    ['reports_to_accept', 'Báo cáo sản lượng chờ QC / nghiệm thu', 'bao-cao-sl'], ['requests_to_issue', 'Yêu cầu cấp vật tư chờ kho giao', 'cap-vat-tu'], ['fg_to_confirm', 'Phiếu nhập thành phẩm chờ kho xác nhận', 'nhap-tp'],
+    ['orders_to_approve', 'Lệnh sản xuất chờ duyệt', 'phe-duyet'], ['plans_to_approve', 'Kế hoạch sản xuất chờ duyệt', 'ke-hoach'], ['settlements_to_approve', 'Quyết toán vật tư chờ duyệt', 'phe-duyet'],
+    ['docs_to_approve', 'Chứng từ chờ phê duyệt', 'phe-duyet'], ['wip_diff_to_resolve', 'Chênh lệch bàn giao bán thành phẩm chờ xử lý', 'ban-thanh-pham']];
+  const todo = TODO.filter(([key]) => my[key] > 0);
+  const bar = (g) => { const p = g.progress == null ? 0 : Math.min(100, g.progress), cls = p >= 90 ? '' : p >= 50 ? ' mid' : ' low';
+    return h('div', { class: 'row' }, h('strong', {}, g.name), h('div', { class: 'track', title: g.progress == null ? 'Nhiều đơn vị tính, không cộng chung' : '' }, h('div', { class: 'fill' + cls, style: `width:${p}%` })),
+      h('span', { class: 'small' }, `${g.progress == null ? '—' : nf(g.progress) + '%'} · ${g.orders} lệnh${g.late ? ' · ' + g.late + ' quá hạn' : ''}${g.risk ? ' · ' + g.risk + ' nguy cơ' : ''}`)); };
+  put(root,
+    h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Tình hình sản xuất · ' + state.me.scope), h('span', { class: 'muted small' }, 'Bấm vào từng ô để mở màn hình chi tiết')),
+      h('div', { class: 'kpis' },
+        kpi('Lệnh đang thực hiện', k.active, '', '#/lenh-sx'), kpi('Quá hạn', k.late, k.late ? 'bad' : '', '#/tien-do'), kpi('Nguy cơ chậm', k.at_risk, k.at_risk ? 'warn' : '', '#/tien-do'),
+        kpi('Chờ vật tư', k.waiting_material, '', '#/cap-vat-tu', 'lệnh'), kpi('Còn thiếu đạt QC', k.missing_orders, '', '#/tien-do', 'lệnh'), kpi('Có hàng đạt QC chờ nhập kho', k.waiting_import_orders, '', '#/nhap-tp', 'lệnh'),
+        kpi('Lô bán thành phẩm đang tồn', k.wip_lots, '', '#/ban-thanh-pham', k.wip_hold_lots ? `${nf(k.wip_hold_lots)} lô tạm giữ / lỗi / làm lại` : null), kpi('Bàn giao chưa ký nhận', k.transit, k.transit ? 'warn' : '', '#/ban-thanh-pham', 'phiếu'))),
+    h('div', { class: 'dash-grid' },
+      h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Việc đang chờ tôi'), h('span', { class: 'muted small' }, 'Theo vai trò đang dùng: ' + state.me.roleLabel)),
+        h('ul', { class: 'todo' }, todo.length ? todo.map(([key, label, r]) => h('li', {}, h('a', { href: '#/' + r }, label, h('b', {}, nf(my[key]))))) : h('li', { class: 'none' }, 'Không có việc nào đang chờ bạn.'))),
+      h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Tiến độ theo nhóm sản xuất'), h('a', { href: '#/tien-do', class: 'small' }, 'Xem chi tiết')),
+        d.groups.length ? h('div', { class: 'gbar' }, d.groups.map(bar)) : h('p', { class: 'empty' }, 'Chưa có lệnh đang thực hiện.'))),
+    h('div', { class: 'dash-grid' },
+      section('Lệnh cần chú ý (quá hạn / nguy cơ chậm)', ['Lệnh', 'Sản phẩm', 'Nhóm', 'Đạt QC / KH', 'Còn thiếu', 'Hạn', 'Phụ trách'], d.attention.map(o => [
+        h('a', { href: '#', onclick: (e) => { e.preventDefault(); orderPanel(o.id); } }, h('strong', {}, o.code)), o.sku_name, o.team_name || '—', `${nf(o.qc_pass)} / ${nf(o.plan_qty)} ${o.unit}`, nf(o.missing_qc), dueCell2(o), o.manager_name || '—'])),
+      al ? h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, `Cảnh báo khẩn cấp (${al.kpi.urgent})`), h('a', { href: '#/canh-bao', class: 'small' }, 'Mở Cảnh báo & nhắc việc')),
+        al.items.length ? h('ul', { class: 'todo' }, al.items.map(a => h('li', {}, h('a', { href: '#/canh-bao' }, h('span', {}, h('strong', {}, a.code + ' · '), a.content, h('span', { class: 'muted small' }, ' · ' + (a.target || ''))))))) : h('p', { class: 'empty' }, 'Không có cảnh báo khẩn cấp.')) : null));
 }

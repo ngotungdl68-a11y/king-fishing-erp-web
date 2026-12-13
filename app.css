@@ -199,3 +199,16 @@ ul.plain{margin:0;padding-left:18px;font-size:13px}
 .ro b{font-size:15px;color:var(--text);min-height:34px;display:flex;align-items:center}
 .plan-calc .ro b{min-height:0}
 .ro b.need{color:var(--blue)}
+.plan-line>.plan-explain{padding:0 12px 10px;line-height:1.45}
+/* Bảng điều hành */
+.dash-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:14px}
+.todo{list-style:none;margin:0;padding:6px 14px 12px;display:flex;flex-direction:column}
+.todo li a{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 6px;border-bottom:1px solid #EEF1F4;color:var(--text);text-decoration:none;font-size:13.5px}
+.todo li a:hover{background:#F7F9FC}
+.todo li a b{min-width:34px;text-align:center;padding:2px 8px;border-radius:10px;background:var(--blue);color:#fff;font-size:12.5px}
+.todo .none{color:var(--muted);font-size:13px;padding:10px 6px}
+.gbar{padding:8px 14px 12px;display:flex;flex-direction:column;gap:10px}
+.gbar .row{display:grid;grid-template-columns:minmax(120px,180px) 1fr auto;gap:10px;align-items:center;font-size:13px}
+.gbar .track{height:10px;background:#EEF1F4;border-radius:6px;overflow:hidden}
+.gbar .fill{height:100%;background:var(--green2)}
+.gbar .fill.mid{background:#E8A33D}.gbar .fill.low{background:var(--red)}
