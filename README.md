@@ -15,9 +15,20 @@ Mật khẩu cho mọi tài khoản là `demo`.
 | `an` | Nhân viên sản xuất |
 | `bao` | Trưởng phòng kế hoạch |
 | `admin` | Quản trị hệ thống |
+| `lan` | QC, nghiệm thu |
+| `mai` / `duc` | Quản lý xưởng phao / trục |
+| `duy` | Thủ kho xưởng trục, phao |
+
+## Có gì trong bản này
+
+- Bộ khung theo V2.1: menu 12 nhóm, cảnh báo, phê duyệt, ủy quyền, nhật ký.
+- Danh mục nền; tài khoản và phân quyền; kho.
+- Phân hệ **02. Kế hoạch & Sản xuất** theo đặc tả V2.2 với đủ 9 mục con: kế hoạch, lệnh, lịch, cấp vật tư, phân công, báo cáo sản lượng, nhập thành phẩm, tiến độ, thống kê.
+
+Website chạy **chính mã máy chủ** của kho `king-fishing-erp` ngay trong trình duyệt (SQLite bản web), nên quy tắc nghiệp vụ giống hệt bản thật.
 
 ## Lưu ý
 
 - Đây là **bản trình diễn với dữ liệu mẫu**. Dữ liệu được lưu ngay trong trình duyệt của từng người. Nút "Đặt lại dữ liệu mẫu" đưa dữ liệu về trạng thái ban đầu.
-- Các quy tắc phân quyền, chống tự duyệt, hạn mức, ủy quyền và ký nhận đều chạy trong trình duyệt để bạn xem và thử. Vì vậy **không dùng bản này cho dữ liệu thật**.
+- Mọi kiểm tra chạy trong trình duyệt của người xem, nên **không dùng bản này cho dữ liệu thật**.
 - Bản dùng thật có máy chủ kiểm tra quyền và nằm ở kho riêng tư `king-fishing-erp`.

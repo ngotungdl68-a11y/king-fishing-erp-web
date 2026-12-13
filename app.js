@@ -61,32 +61,35 @@ const I = {
 };
 const svg = (d, s = 18) => h('span', { html: `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>` }).firstChild;
 
+// 12 nhóm theo đề xuất V2.2 (tên các nhóm ngoài 02 chờ chủ doanh nghiệp xác nhận)
 const MENU = [
-  { label: 'Tổng quan', icon: I.home, subs: [['Bảng điều hành', 'dieu-hanh'], ['Cảnh báo & nhắc việc', 'canh-bao'], ['Phê duyệt chờ xử lý', 'phe-duyet'], ['Lịch công việc', 'lich']] },
-  { label: 'Kế hoạch sản xuất', icon: I.cal, route: 'ke-hoach' },
-  { label: 'Lệnh sản xuất', icon: I.clip, route: 'lenh-sx' },
-  { label: 'Vật tư & Kho', icon: I.box, route: 'kho' },
-  { label: 'Nhân sự & Giao việc', icon: I.users, route: 'giao-viec' },
-  { label: 'Sản lượng & Tiền công', icon: I.bar, route: 'san-luong' },
-  { label: 'Chất lượng QC', icon: I.shield, route: 'qc' },
-  { label: 'Kỹ thuật & Máy móc', icon: I.gear, route: 'may-moc' },
-  { label: 'Kế toán & Giá thành', icon: I.calc, route: 'ky-ke-toan' },
-  { label: 'Thương hiệu & OEM', icon: I.tag, route: 'oem' },
-  { label: 'Báo cáo', icon: I.file, route: 'bao-cao' },
-  { label: 'Hệ thống & Phân quyền', icon: I.lock, subs: [['Danh mục nền', 'danh-muc'], ['Tài khoản & phân quyền', 'tai-khoan'], ['Ủy quyền phê duyệt', 'uy-quyen'], ['Nhật ký kiểm soát', 'nhat-ky']] }
+  { label: '01. Tổng quan', icon: I.home, subs: [['Bảng điều hành', 'dieu-hanh'], ['Cảnh báo & nhắc việc', 'canh-bao'], ['Phê duyệt chờ xử lý', 'phe-duyet'], ['Lịch công việc', 'lich']] },
+  { label: '02. Kế hoạch & Sản xuất', icon: I.cal, subs: [['Kế hoạch sản xuất', 'ke-hoach'], ['Lệnh sản xuất', 'lenh-sx'], ['Lịch sản xuất', 'lich-sx'], ['Yêu cầu cấp vật tư', 'cap-vat-tu'],
+    ['Phân công sản xuất', 'phan-cong'], ['Báo cáo sản lượng', 'bao-cao-sl'], ['Yêu cầu nhập thành phẩm', 'nhap-tp'], ['Tiến độ sản xuất', 'tien-do'], ['Thống kê sản xuất', 'thong-ke']] },
+  { label: '03. Sản phẩm & Nguyên vật liệu', icon: I.clip, route: 'san-pham' },
+  { label: '04. Kho & Vật tư sản xuất', icon: I.box, route: 'kho' },
+  { label: '05. Chất lượng & Hao hụt', icon: I.shield, route: 'qc' },
+  { label: '06. Kỹ thuật & Máy móc', icon: I.gear, route: 'may-moc' },
+  { label: '07. Nhân sự & Đào tạo', icon: I.users, route: 'giao-viec' },
+  { label: '08. Sản lượng & Tiền công', icon: I.bar, route: 'san-luong' },
+  { label: '09. Thương hiệu & OEM', icon: I.tag, route: 'oem' },
+  { label: '10. Giá thành & Giá bán', icon: I.calc, route: 'gia-thanh' },
+  { label: '11. Kế toán & Báo cáo', icon: I.file, route: 'ky-ke-toan' },
+  { label: '12. Hệ thống & Cài đặt', icon: I.lock, subs: [['Danh mục nền', 'danh-muc'], ['Tài khoản & phân quyền', 'tai-khoan'], ['Ủy quyền phê duyệt', 'uy-quyen'], ['Nhật ký kiểm soát', 'nhat-ky']] }
 ];
-const TITLES = { 'kho': 'Vật tư & Kho', 'danh-muc': 'Danh mục nền', 'tai-khoan': 'Tài khoản & phân quyền', 'doi-mat-khau': 'Đổi mật khẩu', 'canh-bao': 'Cảnh báo & nhắc việc', 'phe-duyet': 'Phê duyệt chờ xử lý', 'uy-quyen': 'Ủy quyền phê duyệt', 'nhat-ky': 'Nhật ký kiểm soát',
-  'giao-viec': 'Nhân sự & Giao việc', 'san-luong': 'Sản lượng & Tiền công', 'ky-ke-toan': 'Kế toán & Giá thành' };
+const TITLES = { 'kho': 'Kho & Vật tư sản xuất', 'danh-muc': 'Danh mục nền', 'tai-khoan': 'Tài khoản & phân quyền', 'doi-mat-khau': 'Đổi mật khẩu', 'canh-bao': 'Cảnh báo & nhắc việc', 'phe-duyet': 'Phê duyệt chờ xử lý', 'uy-quyen': 'Ủy quyền phê duyệt', 'nhat-ky': 'Nhật ký kiểm soát',
+  'giao-viec': 'Nhân sự & Đào tạo', 'san-luong': 'Sản lượng & Tiền công', 'ky-ke-toan': 'Kế toán & Báo cáo', 'san-pham': 'Sản phẩm & Nguyên vật liệu', 'bao-loi': 'Báo lỗi QC' };
 
-// Thanh thao tác dưới cùng trên điện thoại, theo vai trò (mục 10)
+// Thanh thao tác dưới cùng trên điện thoại, theo vai trò (V2.1 mục 10, V2.2 mục 7)
 const BOTTOM = {
-  nhan_vien: [['Ký nhận VT', 'kho', I.sign], ['Sản lượng', 'san-luong', I.bar], ['Cảnh báo', 'canh-bao', I.bell], ['Báo lỗi QC', 'qc', I.shield]],
-  quan_ly_xuong: [['Giao việc', 'giao-viec', I.users], ['Nghiệm thu', 'san-luong', I.ok], ['Cảnh báo', 'canh-bao', I.bell], ['Chứng từ', 'phe-duyet', I.file]],
-  giam_doc: [['Cảnh báo', 'canh-bao', I.bell], ['Phê duyệt', 'phe-duyet', I.ok], ['Báo cáo', 'bao-cao', I.file], ['Ủy quyền', 'uy-quyen', I.lock]],
-  kho: [['Phiếu kho', 'kho', I.box], ['Tồn kho', 'kho', I.bar], ['Cảnh báo', 'canh-bao', I.bell], ['Danh mục', 'danh-muc', I.file]],
+  nhan_vien: [['Ký nhận VT', 'kho', I.sign], ['Báo cáo SL', 'bao-cao-sl', I.bar], ['Báo lỗi QC', 'bao-loi', I.shield], ['Việc của tôi', 'phan-cong', I.users]],
+  quan_ly_xuong: [['Phân công', 'phan-cong', I.users], ['Cấp vật tư', 'cap-vat-tu', I.box], ['Nghiệm thu', 'bao-cao-sl', I.ok], ['Lệnh SX', 'lenh-sx', I.clip]],
+  qc: [['Nghiệm thu', 'bao-cao-sl', I.ok], ['Lệnh SX', 'lenh-sx', I.clip], ['Tiến độ', 'tien-do', I.bar], ['Cảnh báo', 'canh-bao', I.bell]],
+  giam_doc: [['Cảnh báo', 'canh-bao', I.bell], ['Phê duyệt', 'phe-duyet', I.ok], ['Báo cáo', 'thong-ke', I.file], ['Lệnh SX', 'lenh-sx', I.clip]],
+  kho: [['Cấp vật tư', 'cap-vat-tu', I.box], ['Nhập TP', 'nhap-tp', I.sign], ['Tồn kho', 'kho', I.bar], ['Cảnh báo', 'canh-bao', I.bell]],
   quan_tri: [['Tài khoản', 'tai-khoan', I.users], ['Danh mục', 'danh-muc', I.file], ['Cảnh báo', 'canh-bao', I.bell], ['Ủy quyền', 'uy-quyen', I.lock]],
   ke_toan: [['Kỳ kế toán', 'ky-ke-toan', I.calc], ['Chứng từ', 'phe-duyet', I.file], ['Cảnh báo', 'canh-bao', I.bell], ['Nhật ký', 'nhat-ky', I.lock]],
-  _: [['Cảnh báo', 'canh-bao', I.bell], ['Phê duyệt', 'phe-duyet', I.ok], ['Giao việc', 'giao-viec', I.users], ['Sản lượng', 'san-luong', I.bar]]
+  _: [['Cảnh báo', 'canh-bao', I.bell], ['Phê duyệt', 'phe-duyet', I.ok], ['Lệnh SX', 'lenh-sx', I.clip], ['Tiến độ', 'tien-do', I.bar]]
 };
 
 function route() { return (location.hash.replace(/^#\/?/, '') || 'canh-bao').split('?')[0]; }
@@ -322,7 +325,7 @@ function pageSoon(root, title) {
   root.replaceChildren(h('section', { class: 'card' }, h('p', { class: 'empty' }, `Phân hệ “${title}” sẽ triển khai sau khi bộ khung giao diện, phân quyền và logic kiểm soát dùng chung đạt kiểm thử (Quy chuẩn V2.1, mục 13).`)));
 }
 
-const PAGES = { 'kho': pageStock, 'danh-muc': pageCatalog, 'tai-khoan': pageUsers, 'doi-mat-khau': pagePassword, 'canh-bao': pageAlerts, 'phe-duyet': pageDocs, 'uy-quyen': pageDelegations, 'nhat-ky': pageAudit, 'giao-viec': pageTasks, 'san-luong': pageReports, 'ky-ke-toan': pagePeriods, 'dieu-hanh': pageAlerts };
+const PAGES = { 'ke-hoach': pagePlans, 'lenh-sx': pageOrders, 'lich-sx': pageSchedule, 'cap-vat-tu': pageMatRequests, 'phan-cong': pageAssign, 'bao-cao-sl': pageReports2, 'bao-loi': pageReports2, 'nhap-tp': pageFgReceipts, 'tien-do': pageProgress, 'thong-ke': pageStats, 'san-pham': pageProducts, 'phe-duyet': pageApprovalsAll, 'kho': pageStock, 'danh-muc': pageCatalog, 'tai-khoan': pageUsers, 'doi-mat-khau': pagePassword, 'canh-bao': pageAlerts, 'uy-quyen': pageDelegations, 'nhat-ky': pageAudit, 'giao-viec': pageTasks, 'san-luong': pageReports, 'ky-ke-toan': pagePeriods, 'dieu-hanh': pageAlerts };
 
 async function render() {
   if (state.me && state.me.mustChangePassword && route() !== 'doi-mat-khau') { location.hash = '#/doi-mat-khau'; return; }
@@ -356,7 +359,8 @@ $('#loginForm').addEventListener('submit', async (e) => {
 $('#roleSelect').addEventListener('change', (e) => { state.role = e.target.value; localStorage.setItem('kf_role', state.role); af.workshop = ''; boot(); });
 $('#toggleSide').addEventListener('click', () => { prefs.collapsed = !prefs.collapsed; savePrefs(); renderMenu(); });
 $('#logout').addEventListener('click', async () => { try { await api('/api/logout', { method: 'POST' }); } catch {} localStorage.removeItem('kf_role'); showLogin(); });
-window.addEventListener('hashchange', render);
+window.addEventListener('hashchange', () => { $('#shell').classList.remove('drawer'); render(); });
+$('#menuBtn').addEventListener('click', () => $('#shell').classList.toggle('drawer'));
 if (window.KF_DEMO) {
   const hint = $('#demoHint'); if (hint) hint.hidden = false;
   const reset = $('#demoReset'); if (reset) { reset.hidden = false; reset.addEventListener('click', async () => { if (!confirm('Đặt lại toàn bộ dữ liệu mẫu?')) return; await api('/api/demo/reset', { method: 'POST' }); localStorage.removeItem('kf_role'); location.reload(); }); }

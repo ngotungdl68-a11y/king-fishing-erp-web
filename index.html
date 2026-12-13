@@ -18,7 +18,7 @@
       <strong>Bản trình diễn · dữ liệu mẫu</strong>
       Mật khẩu cho mọi tài khoản: <code>demo</code><br>
       <code>hung</code> Giám đốc (kiêm QL xưởng, kế toán) · <code>ha</code> Phó GĐ được ủy quyền · <code>tung</code> QL xưởng X01 ·
-      <code>chau</code> Kế toán + Thủ kho · <code>an</code> Nhân viên SX · <code>bao</code> Trưởng phòng · <code>admin</code> Quản trị
+      <code>chau</code> Kế toán + Thủ kho X01 · <code>an</code> Nhân viên SX · <code>lan</code> QC · <code>mai</code> QL xưởng phao · <code>duc</code> QL xưởng trục · <code>duy</code> Thủ kho X02/X03 · <code>bao</code> Trưởng phòng · <code>admin</code> Quản trị
     </div>
   </form>
 </div>
@@ -31,6 +31,7 @@
   </nav>
   <main class="content">
     <header class="top">
+      <button id="menuBtn" class="menu-btn" type="button" aria-label="Mở menu">☰</button>
       <div class="title"><span id="crumb" class="muted small"></span><h1 id="pageTitle"></h1></div>
       <label class="role">Vai trò đang dùng <select id="roleSelect"></select></label>
       <div class="me"><span id="avatar" class="avatar"></span><div><strong id="meName"></strong><span id="meScope" class="muted small"></span></div></div>
@@ -43,8 +44,10 @@
   <nav id="bottomBar" class="bottom" aria-label="Thanh thao tác chính"></nav>
 </div>
 <div id="toast" class="toast" role="status" hidden></div>
-<script src="demo-api.js"></script>
+<script src="sql-wasm.js"></script>
+<script src="demo-server.js"></script>
 <script src="modules.js"></script>
+<script src="production.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

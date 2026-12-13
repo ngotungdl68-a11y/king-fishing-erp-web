@@ -1,4 +1,4 @@
-:root{--navy:#0B2545;--navy2:#15335C;--gold:#E0A526;--bg:#F4F6F9;--line:#E2E6EC;--text:#1B2430;--muted:#5B6675;--blue:#1F5FBF;--red:#B42318;--orange:#A4400A;--green:#146C3A;--rowpad:9px}
+:root{--navy:#082C46;--navy2:#123F60;--gold:#F5C451;--bg:#F4F6F9;--line:#E2E6EC;--text:#1B2430;--muted:#5B6675;--blue:#2563EB;--green2:#16A34A;--red:#B42318;--orange:#A4400A;--green:#146C3A;--rowpad:9px}
 *{box-sizing:border-box}
 body{margin:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--text);background:var(--bg);font-size:14px}
 button,select,input{font:inherit}
@@ -98,3 +98,44 @@ tbody tr:hover td{background:#F7F9FC}tbody tr:last-child td{border-bottom:none}
   table.cards td::before{content:attr(data-label) ": ";color:var(--muted);font-size:12px}
 }
 .demo-hint{font-size:12px;color:var(--muted);line-height:1.6;background:#F4F6F9;border-radius:8px;padding:10px 12px}.demo-hint strong{display:block;color:var(--navy);font-size:13px}.demo-hint code{background:#fff;border:1px solid var(--line);border-radius:4px;padding:0 4px;color:var(--text)}
+
+/* ---------- Phân hệ 02 (V2.2) ---------- */
+.menu-btn{display:none;border:1px solid var(--line);background:#fff;border-radius:6px;width:40px;height:36px;font-size:18px;cursor:pointer}
+.btn.create{background:var(--green2);border-color:var(--green2);color:#fff;font-weight:600}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+.toolbar .left{display:flex;flex-direction:column;gap:2px}
+.kpi.warn b{color:var(--orange)}.kpi.bad b{color:var(--red)}
+.kpi small{display:block;font-size:11px;color:var(--muted)}
+.wtag{display:inline-block;padding:1px 8px;border-radius:4px;font-size:12px;font-weight:600;background:#E8F0FB;color:#1D4ED8}
+.wtag.X01{background:#E7F0FE;color:#1E40AF}.wtag.X02{background:#FEF3E2;color:#9A4A06}.wtag.X03{background:#E6F6EC;color:#166534}
+.bar{display:flex;align-items:center;gap:8px;min-width:150px}
+.bar .track{flex:1;height:8px;border-radius:4px;background:#E6E9EE;overflow:hidden}
+.bar .fill{height:100%;background:var(--green2)}
+.bar .fill.mid{background:#F59E0B}.bar .fill.low{background:#EF4444}
+.bar span{font-size:12px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.st{padding:2px 8px;border-radius:10px;font-size:12px;font-weight:600;white-space:nowrap}
+.st.nhap,.st.cho_duyet{background:#EEF1F4;color:#475467}.st.cho_vat_tu{background:#FEF3E2;color:#9A4A06}
+.st.da_cap_vat_tu,.st.dang_san_xuat{background:#E7F0FE;color:#1E40AF}.st.tam_dung{background:#FDECEC;color:#B42318}
+.st.cho_qc{background:#F1E9FE;color:#6D28D9}.st.cho_nhap_kho{background:#E0F2FE;color:#075985}.st.cho_quyet_toan{background:#FEF9C3;color:#854D0E}
+.st.hoan_thanh,.st.da_dong{background:#E6F6EC;color:#166534}.st.huy{background:#F1F2F4;color:#8A94A3}
+.risk{display:block;font-size:11px;font-weight:600}.risk.qua_han{color:var(--red)}.risk.nguy_co{color:var(--orange)}
+td.sel,th.sel{width:32px;padding-right:0}
+.bulk{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.overlay{position:fixed;inset:0;background:rgba(8,44,70,.35);z-index:40;display:flex;justify-content:flex-end}
+.panel{background:#fff;width:min(760px,100%);height:100%;overflow:auto;display:flex;flex-direction:column}
+.panel-head{position:sticky;top:0;background:#fff;border-bottom:1px solid var(--line);padding:12px 16px;display:flex;align-items:center;gap:10px;z-index:2}
+.panel-head h2{margin:0;font-size:17px;color:var(--navy);flex:1}
+.panel-body{padding:14px 16px;display:flex;flex-direction:column;gap:14px}
+.dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px 16px;font-size:13px}
+.dl div span{display:block;font-size:12px;color:var(--muted)}
+.mini th,.mini td{font-size:12.5px;padding:6px 8px}
+.actions{display:flex;flex-wrap:wrap;gap:6px}
+.lines{display:flex;flex-direction:column;gap:8px;padding:0 14px 12px}
+.lines .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;align-items:end}
+.conflict{background:#FDECEC;color:var(--red);padding:2px 8px;border-radius:10px;font-size:12px;font-weight:600}
+@media (max-width:768px){
+  .menu-btn{display:block}
+  .shell.drawer .side{display:flex;position:fixed;left:0;top:0;bottom:0;z-index:50;width:260px;overflow:auto;box-shadow:0 0 0 100vmax rgba(8,44,70,.35)}
+  .panel{width:100%}
+  .bar{min-width:0}
+}

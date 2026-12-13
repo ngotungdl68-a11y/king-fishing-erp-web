@@ -1,0 +1,2540 @@
+"use strict";
+(() => {
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __commonJS = (cb, mod) => function __require() {
+    try {
+      return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+    } catch (e) {
+      throw mod = 0, e;
+    }
+  };
+
+  // ../kfe/demo/shims.js
+  var require_shims = __commonJS({
+    "../kfe/demo/shims.js"(exports, module) {
+      "use strict";
+      var norm = (v) => v === void 0 ? null : typeof v === "boolean" ? v ? 1 : 0 : v;
+      var Statement = class {
+        constructor(db, sql) {
+          this.db = db;
+          this.sql = sql;
+        }
+        all(...params) {
+          const st = this.db.d.prepare(this.sql);
+          try {
+            st.bind(params.map(norm));
+            const rows = [];
+            while (st.step()) rows.push(st.getAsObject());
+            return rows;
+          } finally {
+            st.free();
+          }
+        }
+        get(...params) {
+          return this.all(...params)[0];
+        }
+        run(...params) {
+          this.db.d.run(this.sql, params.map(norm));
+          const changes = this.db.d.getRowsModified();
+          const r = this.db.d.exec("SELECT last_insert_rowid()");
+          return { changes, lastInsertRowid: r.length ? r[0].values[0][0] : 0 };
+        }
+      };
+      var Database = class {
+        constructor() {
+          const SQL = globalThis.__KF_SQL;
+          this.d = globalThis.__KF_DB_BYTES ? new SQL.Database(globalThis.__KF_DB_BYTES) : new SQL.Database();
+          this.d.exec("PRAGMA foreign_keys = ON");
+        }
+        prepare(sql) {
+          return new Statement(this, sql);
+        }
+        exec(sql) {
+          this.d.exec(sql);
+          return this;
+        }
+        pragma() {
+          return [];
+        }
+        transaction(fn) {
+          return (...args) => {
+            this.d.exec("BEGIN");
+            try {
+              const r = fn(...args);
+              this.d.exec("COMMIT");
+              return r;
+            } catch (e) {
+              try {
+                this.d.exec("ROLLBACK");
+              } catch {
+              }
+              throw e;
+            }
+          };
+        }
+        export() {
+          const b = this.d.export();
+          this.d.exec("PRAGMA foreign_keys = ON");
+          return b;
+        }
+      };
+      function compile(path) {
+        const keys = [];
+        const re = new RegExp("^" + path.replace(/[.*+?^${}()|[\]\\]/g, (c) => c === ":" ? c : "\\" + c).replace(/:(\w+)/g, (_, k) => {
+          keys.push(k);
+          return "([^/]+)";
+        }) + "/?$");
+        return { re, keys };
+      }
+      function express() {
+        const stack = [];
+        const add = (method) => (path, ...fns) => {
+          stack.push({ method, path, ...compile(path), fns });
+        };
+        const app = {
+          disable() {
+          },
+          set() {
+          },
+          listen() {
+          },
+          use(a, ...fns) {
+            if (typeof a === "function") stack.push({ prefix: "", fns: [a, ...fns] });
+            else stack.push({ prefix: a, fns });
+          },
+          get: add("GET"),
+          post: add("POST"),
+          patch: add("PATCH"),
+          delete: add("DELETE"),
+          handle(req, res) {
+            let i = 0;
+            const matches = (L) => {
+              if (L.prefix != null) return L.prefix === "" || req.path === L.prefix || req.path.startsWith(L.prefix + "/");
+              if (L.method !== req.method) return false;
+              const m = L.re.exec(req.path);
+              if (!m) return false;
+              req.params = {};
+              L.keys.forEach((k, j) => {
+                req.params[k] = decodeURIComponent(m[j + 1]);
+              });
+              return true;
+            };
+            const next = (err) => {
+              if (res.finished) return;
+              while (i < stack.length) {
+                const L = stack[i++];
+                if (!matches(L)) continue;
+                let j = 0;
+                const step = (e) => {
+                  if (res.finished) return;
+                  if (e) return next(e);
+                  if (j >= L.fns.length) return next(err);
+                  const fn = L.fns[j++];
+                  try {
+                    if (err) {
+                      if (fn.length === 4) fn(err, req, res, next);
+                      else step();
+                    } else if (fn.length === 4) step();
+                    else fn(req, res, step);
+                  } catch (ex) {
+                    next(ex);
+                  }
+                };
+                return step();
+              }
+              if (err) {
+                console.error(err);
+                res.status(500).json({ error: "L\u1ED7i trong b\u1EA3n tr\xECnh di\u1EC5n." });
+              } else res.status(404).json({ error: "Kh\xF4ng c\xF3 ch\u1EE9c n\u0103ng n\xE0y." });
+            };
+            next();
+          }
+        };
+        return app;
+      }
+      express.json = () => (req, res, next) => next();
+      express.static = () => (req, res, next) => next();
+      function makeRes() {
+        return {
+          statusCode: 200,
+          headers: {},
+          body: void 0,
+          finished: false,
+          status(c) {
+            this.statusCode = c;
+            return this;
+          },
+          json(o) {
+            this.body = o;
+            this.finished = true;
+            return this;
+          },
+          send(s) {
+            this.body = s;
+            this.finished = true;
+            return this;
+          },
+          set(k, v) {
+            if (typeof k === "object") Object.assign(this.headers, k);
+            else this.headers[k.toLowerCase()] = v;
+            return this;
+          },
+          cookie() {
+            return this;
+          },
+          clearCookie() {
+            return this;
+          },
+          type() {
+            return this;
+          },
+          attachment() {
+            return this;
+          }
+        };
+      }
+      var auth = {
+        hashPassword: (pw) => "demo$" + pw,
+        verifyPassword: (pw, stored) => stored === "demo$" + pw,
+        issueToken: (uid) => `demo.${uid}.${Date.now()}`,
+        verify: (t) => t && t.startsWith("demo.") ? { uid: Number(t.split(".")[1]), exp: Infinity } : null,
+        readCookie: () => null,
+        TTL_MS: 12 * 3600 * 1e3
+      };
+      var nodeCrypto = {
+        randomBytes(n) {
+          const a = new Uint8Array(n);
+          globalThis.crypto.getRandomValues(a);
+          return { toString(enc) {
+            if (enc === "hex") return [...a].map((b) => b.toString(16).padStart(2, "0")).join("");
+            return btoa(String.fromCharCode(...a)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+          } };
+        }
+      };
+      module.exports = { Database, express, makeRes, auth, nodeCrypto, path: { join: (...a) => a.join("/") } };
+    }
+  });
+
+  // ../kfe/demo/alias-sqlite.js
+  var require_alias_sqlite = __commonJS({
+    "../kfe/demo/alias-sqlite.js"(exports, module) {
+      module.exports = require_shims().Database;
+    }
+  });
+
+  // ../kfe/src/db.js
+  var require_db = __commonJS({
+    "../kfe/src/db.js"(exports, module) {
+      "use strict";
+      var Database = require_alias_sqlite();
+      var SCHEMA = `
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS companies (id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, name TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS departments (id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, name TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS workshops (
+  id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
+  department_id INTEGER REFERENCES departments(id), manager_id INTEGER, warehouse_id INTEGER, active INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS warehouses (id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, name TEXT NOT NULL, workshop_id INTEGER REFERENCES workshops(id));
+CREATE TABLE IF NOT EXISTS brands (id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, name TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS customers (id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, name TEXT NOT NULL, is_oem INTEGER NOT NULL DEFAULT 0);
+
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, full_name TEXT NOT NULL,
+  password_hash TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1
+);
+
+-- M\u1ED9t t\xE0i kho\u1EA3n c\xF3 th\u1EC3 c\xF3 nhi\u1EC1u vai tr\xF2; m\u1ED7i vai tr\xF2 c\xF3 ph\u1EA1m vi, h\u1EA1n m\u1EE9c v\xE0 th\u1EDDi h\u1EA1n ri\xEAng (m\u1EE5c 03).
+CREATE TABLE IF NOT EXISTS user_roles (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), role TEXT NOT NULL,
+  company_id INTEGER REFERENCES companies(id), department_id INTEGER REFERENCES departments(id),
+  workshop_id INTEGER REFERENCES workshops(id), warehouse_id INTEGER REFERENCES warehouses(id),
+  brand_id INTEGER REFERENCES brands(id), customer_id INTEGER REFERENCES customers(id),
+  approval_limit INTEGER NOT NULL DEFAULT 0, valid_from TEXT, valid_to TEXT
+);
+
+-- C\u1EA3nh b\xE1o nghi\u1EC7p v\u1EE5 (m\u1EE5c 09)
+CREATE TABLE IF NOT EXISTS alerts (
+  id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, group_code TEXT NOT NULL, priority INTEGER NOT NULL,
+  content TEXT NOT NULL, target TEXT NOT NULL, impact TEXT NOT NULL,
+  workshop_id INTEGER REFERENCES workshops(id), assignee_id INTEGER REFERENCES users(id),
+  due_date TEXT, status TEXT NOT NULL DEFAULT 'moi', est_value INTEGER, resolved INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS periods (period TEXT PRIMARY KEY, locked INTEGER NOT NULL DEFAULT 0, locked_by INTEGER, locked_at TEXT);
+
+-- Ch\u1EE9ng t\u1EEB thu\u1ED9c di\u1EC7n ki\u1EC3m so\xE1t
+CREATE TABLE IF NOT EXISTS documents (
+  id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, doc_type TEXT NOT NULL, title TEXT NOT NULL,
+  workshop_id INTEGER REFERENCES workshops(id), value INTEGER NOT NULL, cost_price INTEGER,
+  period TEXT NOT NULL REFERENCES periods(period), status TEXT NOT NULL DEFAULT 'nhap',
+  created_by INTEGER NOT NULL REFERENCES users(id), checked_by INTEGER, approved_by INTEGER,
+  approved_via_delegation INTEGER, updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS delegations (
+  id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, from_user INTEGER NOT NULL REFERENCES users(id),
+  to_user INTEGER NOT NULL REFERENCES users(id), reason TEXT NOT NULL, starts_at TEXT NOT NULL, ends_at TEXT NOT NULL,
+  doc_type TEXT NOT NULL, department_id INTEGER, workshop_id INTEGER, approval_limit INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'hieu_luc', created_at TEXT NOT NULL
+);
+
+-- Giao vi\u1EC7c: ng\u01B0\u1EDDi giao kh\xF4ng \u0111\u01B0\u1EE3c k\xFD nh\u1EADn thay ng\u01B0\u1EDDi nh\u1EADn
+CREATE TABLE IF NOT EXISTS tasks (
+  id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, title TEXT NOT NULL, workshop_id INTEGER,
+  assigned_by INTEGER NOT NULL REFERENCES users(id), assignee_id INTEGER NOT NULL REFERENCES users(id),
+  status TEXT NOT NULL DEFAULT 'cho_ky_nhan', signed_at TEXT
+);
+
+-- B\xE1o c\xE1o s\u1EA3n l\u01B0\u1EE3ng: ng\u01B0\u1EDDi b\xE1o c\xE1o kh\xF4ng t\u1EF1 nghi\u1EC7m thu
+CREATE TABLE IF NOT EXISTS production_reports (
+  id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, order_code TEXT NOT NULL, quantity INTEGER NOT NULL,
+  workshop_id INTEGER, reported_by INTEGER NOT NULL REFERENCES users(id), accepted_by INTEGER,
+  status TEXT NOT NULL DEFAULT 'cho_nghiem_thu'
+);
+
+-- Ch\u1ED1ng ghi nh\u1EADn tr\xF9ng
+CREATE TABLE IF NOT EXISTS idempotency (key TEXT NOT NULL, user_id INTEGER NOT NULL, status INTEGER NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (key, user_id));
+
+-- Nh\u1EADt k\xFD ki\u1EC3m so\xE1t: ch\u1EC9 th\xEAm, kh\xF4ng s\u1EEDa, kh\xF4ng x\xF3a (m\u1EE5c 11)
+CREATE TABLE IF NOT EXISTS audit_log (
+  id INTEGER PRIMARY KEY, at TEXT NOT NULL, user_id INTEGER, username TEXT, action TEXT NOT NULL,
+  object_type TEXT, object_code TEXT, changes TEXT, reason TEXT, ip TEXT
+);
+CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit_log BEGIN SELECT RAISE(ABORT, 'Nh\u1EADt k\xFD ki\u1EC3m so\xE1t kh\xF4ng \u0111\u01B0\u1EE3c s\u1EEDa'); END;
+CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit_log BEGIN SELECT RAISE(ABORT, 'Nh\u1EADt k\xFD ki\u1EC3m so\xE1t kh\xF4ng \u0111\u01B0\u1EE3c x\xF3a'); END;
+`;
+      var SCHEMA_STOCK = `
+CREATE TABLE IF NOT EXISTS materials (
+  id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, name TEXT NOT NULL, unit TEXT NOT NULL,
+  group_name TEXT, min_stock REAL NOT NULL DEFAULT 0, unit_price INTEGER, active INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS stock_moves (
+  id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, move_type TEXT NOT NULL CHECK (move_type IN ('nhap','xuat')),
+  warehouse_id INTEGER NOT NULL REFERENCES warehouses(id), material_id INTEGER NOT NULL REFERENCES materials(id),
+  quantity REAL NOT NULL CHECK (quantity > 0), unit_price INTEGER, period TEXT NOT NULL,
+  ref TEXT, note TEXT, status TEXT NOT NULL DEFAULT 'cho_ky_nhan',
+  created_by INTEGER NOT NULL REFERENCES users(id), receiver_id INTEGER NOT NULL REFERENCES users(id),
+  signed_at TEXT, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_moves_wh_mat ON stock_moves (warehouse_id, material_id, status);
+`;
+      var SCHEMA_PRODUCTION = `
+CREATE TABLE IF NOT EXISTS skus (
+  id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
+  product_group TEXT NOT NULL CHECK (product_group IN ('theo','truc','phao')), unit TEXT NOT NULL,
+  brand_id INTEGER REFERENCES brands(id), spec TEXT, active INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS stages (
+  id INTEGER PRIMARY KEY, product_group TEXT NOT NULL, seq INTEGER NOT NULL, code TEXT NOT NULL, name TEXT NOT NULL,
+  is_final INTEGER NOT NULL DEFAULT 0, UNIQUE (product_group, code)
+);
+CREATE TABLE IF NOT EXISTS boms (
+  id INTEGER PRIMARY KEY, sku_id INTEGER NOT NULL REFERENCES skus(id), version INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'nhap', note TEXT, created_by INTEGER NOT NULL REFERENCES users(id),
+  approved_by INTEGER, approved_at TEXT, UNIQUE (sku_id, version)
+);
+CREATE TABLE IF NOT EXISTS bom_items (
+  id INTEGER PRIMARY KEY, bom_id INTEGER NOT NULL REFERENCES boms(id), material_id INTEGER NOT NULL REFERENCES materials(id),
+  qty_per_unit REAL NOT NULL CHECK (qty_per_unit > 0), loss_rate REAL NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS production_plans (
+  id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, period TEXT NOT NULL, note TEXT, status TEXT NOT NULL DEFAULT 'nhap',
+  created_by INTEGER NOT NULL REFERENCES users(id), approved_by INTEGER, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS plan_lines (
+  id INTEGER PRIMARY KEY, plan_id INTEGER NOT NULL REFERENCES production_plans(id), sku_id INTEGER NOT NULL REFERENCES skus(id),
+  workshop_id INTEGER NOT NULL REFERENCES workshops(id), demand_qty REAL NOT NULL, available_qty REAL NOT NULL DEFAULT 0,
+  wip_qty REAL NOT NULL DEFAULT 0, need_qty REAL NOT NULL DEFAULT 0, due_date TEXT, source TEXT, order_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS production_orders (
+  id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, sku_id INTEGER NOT NULL REFERENCES skus(id),
+  workshop_id INTEGER NOT NULL REFERENCES workshops(id), brand_id INTEGER REFERENCES brands(id),
+  order_type TEXT NOT NULL DEFAULT 'noi_bo' CHECK (order_type IN ('noi_bo','oem')), customer_id INTEGER REFERENCES customers(id),
+  contract_code TEXT, bom_id INTEGER REFERENCES boms(id), plan_line_id INTEGER, plan_qty REAL NOT NULL CHECK (plan_qty >= 0),
+  start_date TEXT, due_date TEXT, priority INTEGER NOT NULL DEFAULT 2, manager_id INTEGER REFERENCES users(id),
+  status TEXT NOT NULL DEFAULT 'nhap', note TEXT, created_by INTEGER NOT NULL REFERENCES users(id),
+  approved_by INTEGER, created_at TEXT NOT NULL, closed_at TEXT, close_note TEXT
+);
+CREATE TABLE IF NOT EXISTS schedules (
+  id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES production_orders(id), work_date TEXT NOT NULL,
+  shift TEXT NOT NULL, machine TEXT, worker_id INTEGER REFERENCES users(id), planned_qty REAL, created_by INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS material_requests (
+  id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, order_id INTEGER NOT NULL REFERENCES production_orders(id),
+  warehouse_id INTEGER NOT NULL REFERENCES warehouses(id), status TEXT NOT NULL DEFAULT 'cho_kho',
+  note TEXT, created_by INTEGER NOT NULL REFERENCES users(id), issued_by INTEGER, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS material_request_lines (
+  id INTEGER PRIMARY KEY, request_id INTEGER NOT NULL REFERENCES material_requests(id), material_id INTEGER NOT NULL REFERENCES materials(id),
+  requested_qty REAL NOT NULL CHECK (requested_qty > 0), move_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS fg_receipts (
+  id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, order_id INTEGER NOT NULL REFERENCES production_orders(id),
+  warehouse_id INTEGER NOT NULL REFERENCES warehouses(id), requested_qty REAL NOT NULL CHECK (requested_qty > 0),
+  received_qty REAL, status TEXT NOT NULL DEFAULT 'cho_kho_xac_nhan', reason TEXT,
+  requested_by INTEGER NOT NULL REFERENCES users(id), confirmed_by INTEGER, created_at TEXT NOT NULL, confirmed_at TEXT
+);
+CREATE TABLE IF NOT EXISTS order_settlements (
+  id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES production_orders(id), lines TEXT NOT NULL,
+  explanation TEXT, status TEXT NOT NULL DEFAULT 'cho_duyet', submitted_by INTEGER NOT NULL, approved_by INTEGER,
+  created_at TEXT NOT NULL, decided_at TEXT, decision_note TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_orders_status ON production_orders (status, workshop_id);
+`;
+      function addColumn(db, table, col, def) {
+        const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+        if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+      }
+      function openDb(file) {
+        const db = new Database(file || process.env.DB_FILE || "data/erp.db");
+        db.pragma("journal_mode = WAL");
+        db.exec(SCHEMA);
+        db.exec(SCHEMA_STOCK);
+        for (const t of ["departments", "warehouses", "brands", "customers"]) addColumn(db, t, "active", "INTEGER NOT NULL DEFAULT 1");
+        addColumn(db, "users", "department_id", "INTEGER");
+        addColumn(db, "users", "workshop_id", "INTEGER");
+        addColumn(db, "users", "position", "TEXT");
+        addColumn(db, "users", "must_change_password", "INTEGER NOT NULL DEFAULT 0");
+        addColumn(db, "customers", "brand_id", "INTEGER");
+        db.exec(SCHEMA_PRODUCTION);
+        addColumn(db, "alerts", "source_key", "TEXT");
+        addColumn(db, "stock_moves", "received_qty", "REAL");
+        addColumn(db, "stock_moves", "discrepancy_qty", "REAL");
+        addColumn(db, "stock_moves", "discrepancy_status", "TEXT");
+        addColumn(db, "stock_moves", "discrepancy_note", "TEXT");
+        addColumn(db, "stock_moves", "order_id", "INTEGER");
+        addColumn(db, "stock_moves", "reject_reason", "TEXT");
+        for (const [c, d] of [["order_id", "INTEGER"], ["stage_id", "INTEGER"], ["machine", "TEXT"], ["target_qty", "REAL"], ["due_date", "TEXT"], ["created_at", "TEXT"]]) addColumn(db, "tasks", c, d);
+        for (const [c, d] of [
+          ["order_id", "INTEGER"],
+          ["stage_id", "INTEGER"],
+          ["work_date", "TEXT"],
+          ["shift", "TEXT"],
+          ["qty_wip", "REAL NOT NULL DEFAULT 0"],
+          ["qty_defect", "REAL NOT NULL DEFAULT 0"],
+          ["qty_rework", "REAL NOT NULL DEFAULT 0"],
+          ["qc_pass", "REAL"],
+          ["qc_defect", "REAL"],
+          ["note", "TEXT"],
+          ["created_at", "TEXT"],
+          ["accepted_at", "TEXT"]
+        ]) addColumn(db, "production_reports", c, d);
+        return db;
+      }
+      module.exports = { openDb };
+    }
+  });
+
+  // ../kfe/demo/alias-auth.js
+  var require_alias_auth = __commonJS({
+    "../kfe/demo/alias-auth.js"(exports, module) {
+      module.exports = require_shims().auth;
+    }
+  });
+
+  // ../kfe/src/seed.js
+  var require_seed = __commonJS({
+    "../kfe/src/seed.js"(exports, module) {
+      "use strict";
+      var { hashPassword } = require_alias_auth();
+      function iso(d) {
+        return d.toISOString().slice(0, 10);
+      }
+      function addDays(n) {
+        const d = /* @__PURE__ */ new Date();
+        d.setUTCDate(d.getUTCDate() + n);
+        return d;
+      }
+      function seed(db, { password = process.env.SEED_PASSWORD || "KingFishing@2026" } = {}) {
+        const has = db.prepare("SELECT COUNT(*) n FROM users").get().n;
+        if (has) return false;
+        const pw = hashPassword(password);
+        const tx = db.transaction(() => {
+          db.prepare(`INSERT INTO companies (code, name) VALUES ('KF', 'C\xF4ng ty TNHH King Fishing')`).run();
+          const dep = (c, n) => db.prepare("INSERT INTO departments (code, name) VALUES (?, ?)").run(c, n).lastInsertRowid;
+          const dSX = dep("SX", "S\u1EA3n xu\u1EA5t"), dKT = dep("KT", "K\u1EBF to\xE1n"), dKH = dep("KH", "K\u1EBF ho\u1EA1ch");
+          dep("QC", "Ch\u1EA5t l\u01B0\u1EE3ng");
+          const ws = (c, n) => db.prepare("INSERT INTO workshops (code, name, department_id) VALUES (?, ?, ?)").run(c, n, dSX).lastInsertRowid;
+          const X01 = ws("X01", "X\u01B0\u1EDFng th\u1EBBo"), X02 = ws("X02", "X\u01B0\u1EDFng tr\u1EE5c"), X03 = ws("X03", "X\u01B0\u1EDFng phao");
+          db.prepare(`INSERT INTO warehouses (code, name, workshop_id) VALUES ('K01', 'Kho v\u1EADt t\u01B0 X01', ?), ('K02', 'Kho v\u1EADt t\u01B0 X02', ?), ('K03', 'Kho v\u1EADt t\u01B0 X03', ?)`).run(X01, X02, X03);
+          db.prepare(`INSERT INTO brands (code, name) VALUES ('KFPRO', 'KF Pro'), ('YG', 'YG'), ('RS', 'RS Raison')`).run();
+          db.prepare(`INSERT INTO customers (code, name, is_oem) VALUES ('HL', 'C\xF4ng ty H\u1EA3i Long', 1)`).run();
+          const user = (u, n) => db.prepare("INSERT INTO users (username, full_name, password_hash) VALUES (?, ?, ?)").run(u, n, pw).lastInsertRowid;
+          const hung = user("hung", "Tr\u1EA7n Minh H\xF9ng"), ha = user("ha", "L\xEA Thu H\xE0"), bao = user("bao", "Ph\u1EA1m Qu\u1ED1c B\u1EA3o"), tung = user("tung", "V\xF5 Thanh T\xF9ng"), chau = user("chau", "\u0110\u1ED7 Minh Ch\xE2u"), an = user("an", "Nguy\u1EC5n V\u0103n An");
+          db.prepare("UPDATE workshops SET manager_id = ? WHERE id = ?").run(tung, X01);
+          const role = (uid, r, o = {}) => db.prepare(`INSERT INTO user_roles (user_id, role, company_id, department_id, workshop_id, approval_limit, valid_from, valid_to)
+      VALUES (?, ?, 1, ?, ?, ?, ?, ?)`).run(uid, r, o.dep || null, o.ws || null, o.limit || 0, o.from || null, o.to || null);
+          role(hung, "giam_doc", { limit: 5e8 });
+          role(hung, "quan_ly_xuong", { ws: X01, dep: dSX });
+          role(hung, "ke_toan", { dep: dKT });
+          role(ha, "pho_giam_doc");
+          role(bao, "truong_phong", { dep: dKH, limit: 3e7 });
+          role(tung, "quan_ly_xuong", { ws: X01, dep: dSX });
+          role(chau, "ke_toan", { dep: dKT });
+          role(chau, "kho", { ws: X01 });
+          role(an, "nhan_vien", { ws: X01 });
+          const now = /* @__PURE__ */ new Date(), cur = iso(now).slice(0, 7);
+          const prevD = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)), prev = iso(prevD).slice(0, 7);
+          db.prepare("INSERT INTO periods (period, locked, locked_by, locked_at) VALUES (?, 1, ?, ?), (?, 0, NULL, NULL)").run(prev, chau, (/* @__PURE__ */ new Date()).toISOString(), cur);
+          const doc = (code, type, title, wsId, value, period, status, by, checked) => db.prepare(`INSERT INTO documents (code, doc_type, title, workshop_id, value, cost_price, period, status, created_by, checked_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(code, type, title, wsId, value, Math.round(value * 0.82), period, status, by, checked || null);
+          doc("PX-0018", "xuat_vat_tu", "Xu\u1EA5t c\u01B0\u1EDBc PE 0.3 mm cho LSX-024", X01, 865e5, cur, "cho_duyet", hung, chau);
+          doc("PX-0031", "xuat_vat_tu", "Xu\u1EA5t khoen inox cho LSX-031", X01, 42e6, cur, "cho_duyet", tung, chau);
+          doc("PX-0035", "xuat_vat_tu", "Xu\u1EA5t \u1ED1ng carbon cho LSX-035", X02, 25e6, cur, "cho_duyet", tung, null);
+          doc("PX-0040", "xuat_vat_tu", "Xu\u1EA5t ph\u1EE5 ki\u1EC7n \u0111\xF3ng g\xF3i", X01, 6e8, cur, "cho_duyet", tung, chau);
+          doc("PX-0009", "xuat_vat_tu", "Xu\u1EA5t c\u01B0\u1EDBc th\xE1ng tr\u01B0\u1EDBc", X01, 12e6, prev, "nhap", tung, null);
+          const at = (n) => addDays(n).toISOString();
+          db.prepare(`INSERT INTO delegations (code, from_user, to_user, reason, starts_at, ends_at, doc_type, workshop_id, approval_limit, status, created_at)
+      VALUES ('UQ-001', ?, ?, '\u0110i c\xF4ng t\xE1c', ?, ?, 'xuat_vat_tu', NULL, 100000000, 'hieu_luc', ?)`).run(hung, ha, at(-3), at(7), at(-3));
+          db.prepare(`INSERT INTO delegations (code, from_user, to_user, reason, starts_at, ends_at, doc_type, workshop_id, approval_limit, status, created_at)
+      VALUES ('UQ-002', ?, ?, '\u0110i c\xF4ng t\xE1c', ?, ?, 'xuat_vat_tu', NULL, 100000000, 'hieu_luc', ?)`).run(hung, bao, at(-12), at(-5), at(-12));
+          db.prepare(`INSERT INTO tasks (code, title, workshop_id, assigned_by, assignee_id) VALUES ('NV-001', 'K\xFD nh\u1EADn 1.200 cu\u1ED9n c\u01B0\u1EDBc PE', ?, ?, ?)`).run(X01, tung, an);
+          db.prepare(`INSERT INTO production_reports (code, order_code, quantity, workshop_id, reported_by) VALUES ('SL-311', 'LSX-024', 420, ?, ?)`).run(X01, an);
+          db.prepare(`INSERT INTO production_reports (code, order_code, quantity, workshop_id, reported_by) VALUES ('SL-312', 'LSX-031', 180, ?, ?)`).run(X01, tung);
+          const admin = user("admin", "Qu\u1EA3n tr\u1ECB h\u1EC7 th\u1ED1ng");
+          role(admin, "quan_tri");
+          const mat = (c, n, u, g, min, price) => db.prepare("INSERT INTO materials (code, name, unit, group_name, min_stock, unit_price) VALUES (?, ?, ?, ?, ?, ?)").run(c, n, u, g, min, price).lastInsertRowid;
+          const mCuoc = mat("CUOC-PE03", "C\u01B0\u1EDBc PE 0.3 mm", "cu\u1ED9n", "C\u01B0\u1EDBc", 500, 18e3);
+          const mKhoen = mat("KHOEN-INOX", "Khoen inox", "c\xE1i", "Ph\u1EE5 ki\u1EC7n", 2e3, 1200);
+          const mOng = mat("ONG-CARBON27", "\u1ED0ng carbon 2.7 m", "c\xE2y", "Ph\xF4i c\u1EA7n", 200, 95e3);
+          const mKeo = mat("KEO-EPOXY", "Keo epoxy", "kg", "H\xF3a ch\u1EA5t", 20, 21e4);
+          const K01 = db.prepare(`SELECT id FROM warehouses WHERE code = 'K01'`).get().id;
+          const K02 = db.prepare(`SELECT id FROM warehouses WHERE code = 'K02'`).get().id;
+          db.prepare("UPDATE workshops SET warehouse_id = ? WHERE id = ?").run(K01, X01);
+          db.prepare("UPDATE workshops SET warehouse_id = ? WHERE id = ?").run(K02, X02);
+          const yymm = cur.replace("-", "").slice(2);
+          const mv = (code, type, wh, m, q, price, by, to, status) => db.prepare(`INSERT INTO stock_moves (code, move_type, warehouse_id, material_id, quantity, unit_price, period, ref, created_by, receiver_id, status, signed_at, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(code, type, wh, m, q, price, cur, "T\u1ED3n \u0111\u1EA7u k\u1EF3", by, to, status, status === "da_ky_nhan" ? (/* @__PURE__ */ new Date()).toISOString() : null, (/* @__PURE__ */ new Date()).toISOString());
+          mv(`PN-${yymm}-0001`, "nhap", K01, mCuoc, 3400, 18e3, tung, chau, "da_ky_nhan");
+          mv(`PN-${yymm}-0002`, "nhap", K01, mKhoen, 15e3, 1200, tung, chau, "da_ky_nhan");
+          mv(`PN-${yymm}-0003`, "nhap", K01, mKeo, 15, 21e4, tung, chau, "da_ky_nhan");
+          mv(`PN-${yymm}-0004`, "nhap", K02, mOng, 640, 95e3, tung, chau, "da_ky_nhan");
+          mv(`PX-${yymm}-0001`, "xuat", K01, mCuoc, 1200, 18e3, chau, an, "cho_ky_nhan");
+          seedProduction(db, { cur, users: { hung, tung, chau, an, pw }, X01, X02, X03 });
+          const TPL = {
+            vat_tu: ["Thi\u1EBFu v\u1EADt t\u01B0 cho l\u1EC7nh s\u1EA3n xu\u1EA5t", "LSX-", "D\u1EEBng chuy\u1EC1n d\u1EF1 ki\u1EBFn 4 gi\u1EDD"],
+            tien_do: ["L\u1EC7nh s\u1EA3n xu\u1EA5t ch\u1EADm ti\u1EBFn \u0111\u1ED9", "LSX-", "Ch\u1EADm giao 1 l\xF4 h\xE0ng"],
+            chat_luong: ["T\u1EF7 l\u1EC7 l\u1ED7i QC v\u01B0\u1EE3t ng\u01B0\u1EE1ng 3%", "C\xF4ng \u0111o\u1EA1n qu\u1EA5n khoen ", "T\u0103ng h\xE0ng l\xE0m l\u1EA1i"],
+            may_moc: ["M\xE1y \u0111\u1EBFn h\u1EA1n b\u1EA3o tr\xEC \u0111\u1ECBnh k\u1EF3", "M\xE1y \xE9p M-", "R\u1EE7i ro d\u1EEBng m\xE1y"],
+            giao_viec: ["Nhi\u1EC7m v\u1EE5 \u0111\xE3 giao ch\u01B0a k\xFD nh\u1EADn", "NV-", "Ch\u1EADm kh\u1EDFi \u0111\u1ED9ng c\xF4ng vi\u1EC7c"],
+            phe_duyet: ["Ch\u1EE9ng t\u1EEB ch\u1EDD ph\xEA duy\u1EC7t qu\xE1 th\u1EDDi h\u1EA1n", "PX-", "Ch\u01B0a xu\u1EA5t \u0111\u01B0\u1EE3c v\u1EADt t\u01B0"],
+            cong_no: ["C\xF4ng n\u1EE3 kh\xE1ch h\xE0ng qu\xE1 h\u1EA1n thanh to\xE1n", "KH H\u1EA3i Long \u2013 H\u0110 ", "\u1EA2nh h\u01B0\u1EDFng d\xF2ng ti\u1EC1n"],
+            hop_dong_oem: ["H\u1EE3p \u0111\u1ED3ng OEM s\u1EAFp \u0111\u1EBFn h\u1EA1n giao", "OEM-", "Nguy c\u01A1 ph\u1EA1t h\u1EE3p \u0111\u1ED3ng"]
+          };
+          const groups = Object.keys(TPL), OFF = [-5, -2, 0, 1, 3, -1, 7, null, 0, -9, 2, 14, null], PRS = [0, 1, 2, 1, 3, 2, 0, 2, 1, 3, 1, 2];
+          const STS = ["moi", "dang_xu_ly", "cho_phe_duyet", "dang_xu_ly"], WSS = [X01, X02, X03], PEOPLE = [an, ha, bao, chau, tung];
+          const ins = db.prepare(`INSERT INTO alerts (code, group_code, priority, content, target, impact, workshop_id, assignee_id, due_date, status, est_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+          for (let i = 0; i < 46; i++) {
+            const g = groups[i % 8], t = TPL[g], off = OFF[i % 13];
+            ins.run("CB-" + (1001 + i), g, PRS[i % 12], t[0], t[1] + (10 + i), t[2], WSS[i * 5 % 3], PEOPLE[i * 3 % 5], off === null ? null : iso(addDays(off)), STS[i % 4], (i * 37 % 90 + 10) * 1e6);
+          }
+        });
+        tx();
+        return true;
+      }
+      function seedProduction(db, { cur, users, X01, X02, X03 }) {
+        const { hung, tung, chau, an, pw } = users;
+        const user = (u, n2) => db.prepare("INSERT INTO users (username, full_name, password_hash) VALUES (?, ?, ?)").run(u, n2, pw).lastInsertRowid;
+        const role = (uid, r, ws) => db.prepare("INSERT INTO user_roles (user_id, role, company_id, workshop_id) VALUES (?, ?, 1, ?)").run(uid, r, ws || null);
+        const lan = user("lan", "V\u0169 Th\u1ECB Lan");
+        role(lan, "qc");
+        const mai = user("mai", "L\xEA Th\u1ECB Mai");
+        role(mai, "quan_ly_xuong", X03);
+        const duc = user("duc", "Ph\u1EA1m Quang \u0110\u1EE9c");
+        role(duc, "quan_ly_xuong", X02);
+        const duy = user("duy", "Nguy\u1EC5n Duy");
+        role(duy, "kho", X02);
+        role(duy, "kho", X03);
+        const id = (t, c) => db.prepare(`SELECT id FROM ${t} WHERE code = ?`).get(c).id;
+        const K = { [X01]: id("warehouses", "K01"), [X02]: id("warehouses", "K02"), [X03]: id("warehouses", "K03") };
+        db.prepare("UPDATE workshops SET warehouse_id = ? WHERE id = ?").run(K[X03], X03);
+        db.prepare("UPDATE workshops SET manager_id = ? WHERE id = ?").run(duc, X02);
+        db.prepare("UPDATE workshops SET manager_id = ? WHERE id = ?").run(mai, X03);
+        const B = { YG: id("brands", "YG"), RS: id("brands", "RS"), KF: id("brands", "KFPRO") };
+        const st = (g, seq2, code, name, fin) => db.prepare("INSERT INTO stages (product_group, seq, code, name, is_final) VALUES (?, ?, ?, ?, ?)").run(g, seq2, code, name, fin ? 1 : 0);
+        [["chuan_bi", "Chu\u1EA9n b\u1ECB"], ["cat_day", "C\u1EAFt d\xE2y"], ["buoc_luoi", "Bu\u1ED9c l\u01B0\u1EE1i"], ["that_dau", "Th\u1EAFt \u0111\u1EA7u th\u1EBBo"], ["kiem_tra", "Ki\u1EC3m tra"], ["kiem_cuoi", "Ki\u1EC3m cu\u1ED1i & \u0111\xF3ng h\u1ED9p"]].forEach(([c, n2], i, a) => st("theo", i + 1, c, n2, i === a.length - 1));
+        [["chuan_bi", "Chu\u1EA9n b\u1ECB"], ["cat_day", "C\u1EAFt d\xE2y tr\u1EE5c"], ["lap_phu_kien", "L\u1EAFp ph\u1EE5 ki\u1EC7n"], ["kiem_cuoi", "Ki\u1EC3m cu\u1ED1i & cu\u1ED9n"]].forEach(([c, n2], i, a) => st("truc", i + 1, c, n2, i === a.length - 1));
+        [["tao_hinh", "T\u1EA1o h\xECnh"], ["son", "S\u01A1n"], ["lap_rap", "L\u1EAFp r\xE1p"], ["kiem_cuoi", "Ki\u1EC3m cu\u1ED1i & \u0111\xF3ng g\xF3i"]].forEach(([c, n2], i, a) => st("phao", i + 1, c, n2, i === a.length - 1));
+        const finalStage = (g) => db.prepare("SELECT id FROM stages WHERE product_group = ? AND is_final = 1").get(g).id;
+        const mat = (c, n2, u, g, min, price) => db.prepare("INSERT INTO materials (code, name, unit, group_name, min_stock, unit_price) VALUES (?, ?, ?, ?, ?, ?)").run(c, n2, u, g, min, price).lastInsertRowid;
+        const M = {
+          L06: mat("LUOI-06", "L\u01B0\u1EE1i c\xE2u #6", "c\xE1i", "L\u01B0\u1EE1i", 2e4, 350),
+          L08: mat("LUOI-08", "L\u01B0\u1EE1i c\xE2u #8", "c\xE1i", "L\u01B0\u1EE1i", 2e4, 380),
+          DT: mat("DAY-TRUC-20", "D\xE2y tr\u1EE5c 0.20", "m", "D\xE2y", 2e3, 120),
+          TN: mat("THAN-NANO", "Th\xE2n phao nano", "c\xE1i", "Phao", 3e3, 2600),
+          TM: mat("TAM-PHAO", "T\u0103m phao", "c\xE1i", "Phao", 3e3, 400),
+          HP: mat("HOP-THEO", "H\u1ED9p th\u1EBBo", "c\xE1i", "Bao b\xEC", 1e3, 1500),
+          TE: mat("TEM-SP", "Tem s\u1EA3n ph\u1EA9m", "c\xE1i", "Bao b\xEC", 2e3, 80)
+        };
+        M.CU = id("materials", "CUOC-PE03");
+        M.KH = id("materials", "KHOEN-INOX");
+        M.KE = id("materials", "KEO-EPOXY");
+        let seq = 10;
+        const yymm = cur.replace("-", "").slice(2), now = (/* @__PURE__ */ new Date()).toISOString();
+        const move = (type, wh, m, q, by, to, extra = {}) => db.prepare(`INSERT INTO stock_moves (code, move_type, warehouse_id, material_id, quantity, unit_price, period, ref, created_by, receiver_id, status, signed_at, created_at, order_id, received_qty)
+    VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'da_ky_nhan', ?, ?, ?, ?)`).run(`${type === "nhap" ? "PN" : "PX"}-${yymm}-${String(++seq).padStart(4, "0")}`, type, wh, m, q, cur, extra.ref || "T\u1ED3n \u0111\u1EA7u k\u1EF3", by, to, now, now, extra.order || null, q).lastInsertRowid;
+        for (const [m, q] of [[M.L06, 26e4], [M.L08, 18e4], [M.HP, 9e3], [M.TE, 9e3]]) move("nhap", K[X01], m, q, tung, chau);
+        move("nhap", K[X01], M.CU, 400, tung, chau);
+        for (const [m, q] of [[M.DT, 12e3], [M.KH, 9e3]]) move("nhap", K[X02], m, q, duc, duy);
+        for (const [m, q] of [[M.TN, 4e4], [M.TM, 4e4], [M.KE, 120]]) move("nhap", K[X03], m, q, mai, duy);
+        const sku = (c, n2, g, u, b) => db.prepare("INSERT INTO skus (code, name, product_group, unit, brand_id) VALUES (?, ?, ?, ?, ?)").run(c, n2, g, u, b).lastInsertRowid;
+        const S = {
+          RS6: sku("THEO-RS-06", "Th\u1EBBo ch\xE9p RS #6 (10cm)", "theo", "b\u1ED9", B.RS),
+          YG8: sku("THEO-YG-08", "Th\u1EBBo r\xF4 YG #8 (12cm)", "theo", "b\u1ED9", B.YG),
+          TR18: sku("TRUC-18", "Tr\u1EE5c s\u0103n h\xE0ng 1.8m", "truc", "c\xE2y", B.YG),
+          PN08: sku("PHAO-NANO-08", "Phao nano 0.8g", "phao", "c\xE1i", B.YG),
+          PD12: sku("PHAO-OEM-D12", "Phao \u0111i\u1EC7n OEM D12", "phao", "c\xE1i", B.KF)
+        };
+        const bom = (s, items) => {
+          const bid = db.prepare(`INSERT INTO boms (sku_id, version, status, created_by, approved_by, approved_at) VALUES (?, 1, 'da_duyet', ?, ?, ?)`).run(s, tung, hung, now).lastInsertRowid;
+          for (const [m, q, l] of items) db.prepare("INSERT INTO bom_items (bom_id, material_id, qty_per_unit, loss_rate) VALUES (?, ?, ?, ?)").run(bid, m, q, l);
+          return bid;
+        };
+        const BOM = {
+          [S.RS6]: bom(S.RS6, [[M.L06, 2, 0.02], [M.CU, 2e-3, 0.05], [M.HP, 0.1, 0], [M.TE, 0.1, 0]]),
+          [S.YG8]: bom(S.YG8, [[M.L08, 2, 0.02], [M.CU, 24e-4, 0.05], [M.HP, 0.1, 0], [M.TE, 0.1, 0]]),
+          [S.TR18]: bom(S.TR18, [[M.DT, 1.8, 0.03], [M.KH, 2, 0.01]]),
+          [S.PN08]: bom(S.PN08, [[M.TN, 1, 0.02], [M.TM, 1, 0.02], [M.KE, 2e-3, 0.05]]),
+          [S.PD12]: bom(S.PD12, [[M.TN, 1, 0.02], [M.TM, 1, 0.02], [M.KE, 2e-3, 0.05]])
+        };
+        const GROUP = { [S.RS6]: "theo", [S.YG8]: "theo", [S.TR18]: "truc", [S.PN08]: "phao", [S.PD12]: "phao" };
+        const hl = db.prepare(`SELECT id FROM customers WHERE code = 'HL'`).get().id;
+        const day = (n2) => {
+          const d = /* @__PURE__ */ new Date();
+          d.setUTCDate(d.getUTCDate() + n2);
+          return d.toISOString().slice(0, 10);
+        };
+        const MGR = { [X01]: tung, [X02]: duc, [X03]: mai }, WORKER = { [X01]: an, [X02]: an, [X03]: an };
+        let n = 0;
+        const order = (s, ws, plan, start, due, status, qc, imported, opt = {}) => {
+          const code = `LSX-${yymm}-${String(++n).padStart(4, "0")}`;
+          const oid = db.prepare(`INSERT INTO production_orders (code, sku_id, workshop_id, brand_id, order_type, customer_id, contract_code, bom_id, plan_qty, start_date, due_date, priority, manager_id, status, created_by, approved_by, created_at)
+      VALUES (?, ?, ?, (SELECT brand_id FROM skus WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+            code,
+            s,
+            ws,
+            s,
+            opt.oem ? "oem" : "noi_bo",
+            opt.oem ? hl : null,
+            opt.oem ? "H\u0110-OEM-26-018" : null,
+            BOM[s],
+            plan,
+            day(start),
+            day(due),
+            opt.pr || 2,
+            MGR[ws],
+            status,
+            opt.by || MGR[ws],
+            ["nhap", "cho_duyet"].includes(status) ? null : hung,
+            now
+          ).lastInsertRowid;
+          if (["nhap", "cho_duyet", "cho_vat_tu"].includes(status)) return;
+          const items = db.prepare("SELECT * FROM bom_items WHERE bom_id = ?").all(BOM[s]);
+          const rq = db.prepare(`INSERT INTO material_requests (code, order_id, warehouse_id, status, created_by, issued_by, created_at) VALUES (?, ?, ?, 'da_nhan_du', ?, ?, ?)`).run(`YCVT-${yymm}-${String(n).padStart(4, "0")}`, oid, K[ws], MGR[ws], ws === X01 ? chau : duy, now).lastInsertRowid;
+          for (const it of items) {
+            const q = Math.ceil(it.qty_per_unit * (1 + it.loss_rate) * plan * 1e3) / 1e3;
+            const mid = move("xuat", K[ws], it.material_id, q, ws === X01 ? chau : duy, MGR[ws], { ref: code, order: oid });
+            db.prepare("INSERT INTO material_request_lines (request_id, material_id, requested_qty, move_id) VALUES (?, ?, ?, ?)").run(rq, it.material_id, q, mid);
+          }
+          if (status === "da_cap_vat_tu") return;
+          const done = opt.done != null ? opt.done : qc;
+          if (done > 0) db.prepare(`INSERT INTO production_reports (code, order_code, quantity, workshop_id, reported_by, accepted_by, status, order_id, stage_id, work_date, shift, qc_pass, qc_defect, qty_defect, created_at, accepted_at)
+      VALUES (?, ?, ?, ?, ?, ?, 'da_nghiem_thu', ?, ?, ?, 'Ca 1', ?, ?, ?, ?, ?)`).run(
+            `BCSL-${yymm}-${String(n).padStart(4, "0")}`,
+            code,
+            done,
+            ws,
+            WORKER[ws],
+            lan,
+            oid,
+            finalStage(GROUP[s]),
+            day(-1),
+            qc,
+            Math.max(0, done - qc),
+            opt.defect || 0,
+            now,
+            now
+          );
+          if (opt.waiting) db.prepare(`INSERT INTO production_reports (code, order_code, quantity, workshop_id, reported_by, status, order_id, stage_id, work_date, shift, created_at) VALUES (?, ?, ?, ?, ?, 'cho_nghiem_thu', ?, ?, ?, 'Ca 2', ?)`).run(`BCSL-${yymm}-${String(n + 50).padStart(4, "0")}`, code, opt.waiting, ws, WORKER[ws], oid, finalStage(GROUP[s]), day(0), now);
+          if (imported > 0) db.prepare(`INSERT INTO fg_receipts (code, order_id, warehouse_id, requested_qty, received_qty, status, requested_by, confirmed_by, created_at, confirmed_at) VALUES (?, ?, ?, ?, ?, 'da_nhap', ?, ?, ?, ?)`).run(`NTP-${yymm}-${String(n).padStart(4, "0")}`, oid, K[ws], imported, imported, MGR[ws], ws === X01 ? chau : duy, now, now);
+          if (opt.settled) db.prepare(`INSERT INTO order_settlements (order_id, lines, explanation, status, submitted_by, approved_by, created_at, decided_at) VALUES (?, '[]', 'Kh\u1EDBp \u0111\u1ECBnh m\u1EE9c', 'da_duyet', ?, ?, ?, ?)`).run(oid, MGR[ws], hung, now, now);
+        };
+        order(S.RS6, X01, 24e3, -20, -2, "hoan_thanh", 24e3, 24e3, { settled: true });
+        order(S.YG8, X01, 16e3, -14, 3, "cho_nhap_kho", 16e3, 13500);
+        order(S.TR18, X02, 1500, -10, 6, "dang_san_xuat", 1350, 1350);
+        order(S.PN08, X03, 7e3, -12, 2, "dang_san_xuat", 5100, 4600, { pr: 1 });
+        order(S.PD12, X03, 2500, -9, 5, "cho_qc", 1400, 0, { oem: true, done: 2500, waiting: 0 });
+        order(S.RS6, X01, 21e3, -8, 9, "dang_san_xuat", 13200, 7e3, { waiting: 1200 });
+        order(S.TR18, X02, 900, -6, 4, "cho_qc", 720, 0, { done: 900 });
+        order(S.PN08, X03, 5500, -15, -2, "dang_san_xuat", 3300, 0, { pr: 1 });
+        order(S.YG8, X01, 11e3, 1, 12, "cho_vat_tu", 0, 0);
+        order(S.PD12, X03, 1800, 2, 14, "cho_duyet", 0, 0, { oem: true });
+        order(S.TR18, X02, 700, 3, 15, "nhap", 0, 0, { pr: 3 });
+        order(S.RS6, X01, 9e3, -12, 1, "cho_quyet_toan", 9e3, 9e3);
+        order(S.PN08, X03, 4500, 0, 10, "da_cap_vat_tu", 0, 0);
+        order(S.YG8, X01, 8500, -5, 7, "dang_san_xuat", 3900, 0, { waiting: 600 });
+        const ords = db.prepare("SELECT * FROM production_orders").all();
+        const byCode = (i) => ords[i - 1];
+        const stage = (g, c) => db.prepare("SELECT id FROM stages WHERE product_group = ? AND code = ?").get(g, c).id;
+        db.prepare(`INSERT INTO tasks (code, title, workshop_id, assigned_by, assignee_id, order_id, stage_id, target_qty, due_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(`PC-${yymm}-0001`, `Bu\u1ED9c l\u01B0\u1EE1i \u2013 ${byCode(6).code}`, X01, tung, an, byCode(6).id, stage("theo", "buoc_luoi"), 3e3, day(2), now);
+        db.prepare(`INSERT INTO tasks (code, title, workshop_id, assigned_by, assignee_id, order_id, stage_id, target_qty, due_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(`PC-${yymm}-0002`, `Ki\u1EC3m cu\u1ED1i & \u0111\xF3ng h\u1ED9p \u2013 ${byCode(14).code}`, X01, tung, an, byCode(14).id, stage("theo", "kiem_cuoi"), 2e3, day(4), now);
+        const sch = (o, d, sh, mc, w, q) => db.prepare("INSERT INTO schedules (order_id, work_date, shift, machine, worker_id, planned_qty, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)").run(byCode(o).id, day(d), sh, mc, w, q, MGR[byCode(o).workshop_id]);
+        sch(6, 0, "Ca 1", "M\xE1y bu\u1ED9c FSP-07", an, 1500);
+        sch(14, 0, "Ca 1", "M\xE1y bu\u1ED9c FSP-08", an, 1e3);
+        sch(6, 1, "Ca 1", "M\xE1y bu\u1ED9c FSP-07", an, 1500);
+        sch(3, 0, "Ca 1", "M\xE1y c\u1EAFt d\xE2y CD-02", null, 300);
+        sch(4, 0, "Ca 2", "M\xE1y s\u01A1n MS-01", null, 800);
+        sch(8, 0, "Ca 2", "M\xE1y s\u01A1n MS-01", null, 700);
+      }
+      module.exports = { seed };
+    }
+  });
+
+  // ../kfe/demo/alias-path.js
+  var require_alias_path = __commonJS({
+    "../kfe/demo/alias-path.js"(exports, module) {
+      module.exports = require_shims().path;
+    }
+  });
+
+  // ../kfe/demo/alias-express.js
+  var require_alias_express = __commonJS({
+    "../kfe/demo/alias-express.js"(exports, module) {
+      module.exports = require_shims().express;
+    }
+  });
+
+  // ../kfe/src/permissions.js
+  var require_permissions = __commonJS({
+    "../kfe/src/permissions.js"(exports, module) {
+      "use strict";
+      var ACTIONS = ["view", "create", "edit_draft", "submit", "check", "sign", "accept", "approve", "lock", "export", "manage_catalog", "manage_users", "stock"];
+      var ROLE_DEFS = {
+        quan_tri: { label: "Qu\u1EA3n tr\u1ECB h\u1EC7 th\u1ED1ng", actions: ["view", "manage_catalog", "manage_users"], sensitive: false },
+        giam_doc: { label: "Gi\xE1m \u0111\u1ED1c", actions: ["view", "approve", "export", "check", "create", "edit_draft", "submit", "accept", "manage_catalog"], sensitive: true },
+        pho_giam_doc: { label: "Ph\xF3 gi\xE1m \u0111\u1ED1c", actions: ["view", "check", "export"], sensitive: true },
+        quan_ly_xuong: { label: "Qu\u1EA3n l\xFD x\u01B0\u1EDFng", actions: ["view", "create", "edit_draft", "submit", "check", "accept", "export"], sensitive: false },
+        ke_toan: { label: "K\u1EBF to\xE1n", actions: ["view", "check", "lock", "export"], sensitive: true },
+        kho: { label: "Th\u1EE7 kho", actions: ["view", "create", "edit_draft", "submit", "check", "sign", "stock"], sensitive: false },
+        qc: { label: "Nh\xE2n vi\xEAn QC", actions: ["view", "create", "sign", "accept"], sensitive: false },
+        kinh_doanh: { label: "Kinh doanh", actions: ["view", "export"], sensitive: false },
+        ky_thuat: { label: "K\u1EF9 thu\u1EADt", actions: ["view", "create", "edit_draft", "submit", "check"], sensitive: false },
+        truong_phong: { label: "Tr\u01B0\u1EDFng b\u1ED9 ph\u1EADn", actions: ["view", "create", "edit_draft", "submit", "check", "approve", "export"], sensitive: false },
+        nhan_vien: { label: "Nh\xE2n vi\xEAn s\u1EA3n xu\u1EA5t", actions: ["view", "create", "sign"], sensitive: false, ownOnly: true }
+      };
+      var SENSITIVE_FIELDS = ["est_value", "cost_price", "value", "unit_price", "amount", "profit", "purchase_price", "debt", "salary", "contract_value", "formula"];
+      function today() {
+        return (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+      }
+      function isActive(r, day = today()) {
+        return (!r.valid_from || r.valid_from <= day) && (!r.valid_to || r.valid_to >= day);
+      }
+      function activeRoles(db, userId) {
+        return db.prepare("SELECT * FROM user_roles WHERE user_id = ?").all(userId).filter((r) => isActive(r) && ROLE_DEFS[r.role]);
+      }
+      function buildContext(db, user, requestedRole) {
+        const roles = activeRoles(db, user.id);
+        if (!roles.length) return null;
+        const current = roles.find((r) => r.role === requestedRole) || roles[0];
+        const def = ROLE_DEFS[current.role];
+        return {
+          user,
+          roles,
+          role: current.role,
+          roleLabel: def.label,
+          assignment: current,
+          actions: new Set(def.actions),
+          sensitive: !!def.sensitive,
+          ownOnly: !!def.ownOnly,
+          workshopId: current.workshop_id,
+          // null = toàn bộ phạm vi được cấp
+          approvalLimit: current.approval_limit || 0
+        };
+      }
+      function can(ctx, action) {
+        return !!ctx && ctx.actions.has(action);
+      }
+      function stripSensitive(ctx, row) {
+        if (!row || ctx.sensitive) return row;
+        const out = { ...row };
+        for (const f of SENSITIVE_FIELDS) delete out[f];
+        return out;
+      }
+      function scopeWhere(ctx, { workshopCol = "workshop_id", ownerCol = null } = {}) {
+        const parts = [], params = [];
+        if (ctx.workshopId) {
+          parts.push(`${workshopCol} = ?`);
+          params.push(ctx.workshopId);
+        }
+        if (ctx.ownOnly && ownerCol) {
+          parts.push(`${ownerCol} = ?`);
+          params.push(ctx.user.id);
+        }
+        return { sql: parts.length ? parts.join(" AND ") : "1=1", params };
+      }
+      module.exports = { ACTIONS, ROLE_DEFS, SENSITIVE_FIELDS, activeRoles, buildContext, can, stripSensitive, scopeWhere, isActive, today };
+    }
+  });
+
+  // ../kfe/src/audit.js
+  var require_audit = __commonJS({
+    "../kfe/src/audit.js"(exports, module) {
+      "use strict";
+      function audit(db, { user, action, objectType = null, objectCode = null, changes = null, reason = null, ip = null }) {
+        db.prepare(`INSERT INTO audit_log (at, user_id, username, action, object_type, object_code, changes, reason, ip)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+          (/* @__PURE__ */ new Date()).toISOString(),
+          user ? user.id : null,
+          user ? user.username : null,
+          action,
+          objectType,
+          objectCode,
+          changes == null ? null : typeof changes === "string" ? changes : JSON.stringify(changes),
+          reason,
+          ip
+        );
+      }
+      module.exports = { audit };
+    }
+  });
+
+  // ../kfe/src/approval.js
+  var require_approval = __commonJS({
+    "../kfe/src/approval.js"(exports, module) {
+      "use strict";
+      var { ROLE_DEFS, activeRoles } = require_permissions();
+      var { audit } = require_audit();
+      var Denied = class extends Error {
+        constructor(status, code, message) {
+          super(message);
+          this.status = status;
+          this.code = code;
+        }
+      };
+      var nowIso = () => (/* @__PURE__ */ new Date()).toISOString();
+      function expireDelegations(db) {
+        const now = nowIso();
+        const rows = db.prepare(`SELECT * FROM delegations WHERE status = 'hieu_luc' AND ends_at < ?`).all(now);
+        for (const d of rows) {
+          db.prepare(`UPDATE delegations SET status = 'het_hieu_luc' WHERE id = ?`).run(d.id);
+          audit(db, { user: null, action: "uy_quyen_het_hieu_luc", objectType: "delegation", objectCode: d.code, changes: { status: "hieu_luc \u2192 het_hieu_luc" }, reason: "H\u1EBFt th\u1EDDi h\u1EA1n" });
+        }
+      }
+      function ownApprovalLimit(db, userId, doc) {
+        let best = -1;
+        for (const r of activeRoles(db, userId)) {
+          const def = ROLE_DEFS[r.role];
+          if (!def.actions.includes("approve")) continue;
+          if (r.workshop_id && r.workshop_id !== doc.workshop_id) continue;
+          best = Math.max(best, r.approval_limit || 0);
+        }
+        return best;
+      }
+      function findDelegation(db, userId, doc) {
+        const now = nowIso();
+        const list = db.prepare(`SELECT * FROM delegations WHERE to_user = ? AND status = 'hieu_luc' AND starts_at <= ? AND ends_at >= ? AND doc_type = ?`).all(userId, now, now, doc.doc_type);
+        for (const d of list) {
+          if (d.workshop_id && d.workshop_id !== doc.workshop_id) continue;
+          if (d.approval_limit < doc.value) continue;
+          if (d.from_user === doc.created_by) continue;
+          if (ownApprovalLimit(db, d.from_user, doc) < doc.value) continue;
+          return d;
+        }
+        return null;
+      }
+      function decide(db, ctx, doc) {
+        if (doc.status !== "cho_duyet") throw new Denied(409, "INVALID_STATE", "Ch\u1EE9ng t\u1EEB kh\xF4ng \u1EDF tr\u1EA1ng th\xE1i ch\u1EDD duy\u1EC7t.");
+        const period = db.prepare("SELECT * FROM periods WHERE period = ?").get(doc.period);
+        if (period && period.locked) throw new Denied(423, "PERIOD_LOCKED", `K\u1EF3 ${doc.period} \u0111\xE3 kh\xF3a. \u0110i\u1EC1u ch\u1EC9nh ph\u1EA3i qua quy tr\xECnh ph\xEA duy\u1EC7t m\u1EDF k\u1EF3.`);
+        if (doc.created_by === ctx.user.id) throw new Denied(403, "SOD_SELF_APPROVAL", "Ng\u01B0\u1EDDi ph\xEA duy\u1EC7t ph\u1EA3i kh\xE1c ng\u01B0\u1EDDi t\u1EA1o ch\u1EE9ng t\u1EEB. Kh\xF4ng \u0111\u01B0\u1EE3c d\xF9ng quy\u1EC1n ki\xEAm nhi\u1EC7m \u0111\u1EC3 t\u1EF1 duy\u1EC7t.");
+        if (doc.checked_by === ctx.user.id) throw new Denied(403, "SOD_CHECKER", "Ng\u01B0\u1EDDi ki\u1EC3m tra kh\xF4ng \u0111\u01B0\u1EE3c \u0111\u1ED3ng th\u1EDDi ph\xEA duy\u1EC7t ch\u1EE9ng t\u1EEB.");
+        const own = ownApprovalLimit(db, ctx.user.id, doc);
+        if (own >= doc.value) return { via: null };
+        const d = findDelegation(db, ctx.user.id, doc);
+        if (d) return { via: d };
+        if (own >= 0) throw new Denied(403, "OVER_LIMIT", `V\u01B0\u1EE3t h\u1EA1n m\u1EE9c ph\xEA duy\u1EC7t (${own.toLocaleString("vi-VN")} \u20AB < ${doc.value.toLocaleString("vi-VN")} \u20AB). Chuy\u1EC3n ng\u01B0\u1EDDi c\xF3 th\u1EA9m quy\u1EC1n kh\xE1c.`);
+        throw new Denied(403, "NO_PERMISSION", "Kh\xF4ng c\xF3 quy\u1EC1n ph\xEA duy\u1EC7t ch\u1EE9ng t\u1EEB n\xE0y (k\u1EC3 c\u1EA3 qua \u1EE7y quy\u1EC1n c\xF2n hi\u1EC7u l\u1EF1c).");
+      }
+      module.exports = { Denied, expireDelegations, ownApprovalLimit, findDelegation, decide };
+    }
+  });
+
+  // ../kfe/src/stock-core.js
+  var require_stock_core = __commonJS({
+    "../kfe/src/stock-core.js"(exports, module) {
+      "use strict";
+      var OK = (a) => `${a}status IN ('da_ky_nhan','nhan_thieu')`;
+      var BAL = (a) => `(COALESCE(SUM(CASE WHEN ${OK(a)} AND ${a}move_type = 'nhap' THEN COALESCE(${a}received_qty, ${a}quantity) END), 0) -
+        COALESCE(SUM(CASE WHEN ${OK(a)} AND ${a}move_type = 'xuat' THEN COALESCE(${a}received_qty, ${a}quantity) + CASE WHEN ${a}discrepancy_status = 'hao_hut' THEN ${a}discrepancy_qty ELSE 0 END END), 0))`;
+      var RES = (a) => `(COALESCE(SUM(CASE WHEN ${a}status = 'cho_ky_nhan' AND ${a}move_type = 'xuat' THEN ${a}quantity END), 0) +
+        COALESCE(SUM(CASE WHEN ${a}move_type = 'xuat' AND ${a}discrepancy_status = 'cho_xu_ly' THEN ${a}discrepancy_qty END), 0))`;
+      function balanceOf(db, warehouseId, materialId) {
+        const r = db.prepare(`SELECT ${BAL("")} AS on_hand, ${RES("")} AS reserved
+    FROM stock_moves WHERE warehouse_id = ? AND material_id = ?`).get(warehouseId, materialId);
+        return { onHand: r.on_hand, reserved: r.reserved, available: r.on_hand - r.reserved };
+      }
+      function nextCode(db, table, prefix) {
+        const r = db.prepare(`SELECT MAX(CAST(substr(code, ?) AS INTEGER)) n FROM ${table} WHERE code LIKE ?`).get(prefix.length + 1, prefix + "%");
+        return prefix + String((r.n || 0) + 1).padStart(4, "0");
+      }
+      module.exports = { OK, BAL, RES, balanceOf, nextCode };
+    }
+  });
+
+  // ../kfe/src/production-core.js
+  var require_production_core = __commonJS({
+    "../kfe/src/production-core.js"(exports, module) {
+      "use strict";
+      var { audit } = require_audit();
+      var { OK } = require_stock_core();
+      var STATUS = {
+        nhap: "Nh\xE1p",
+        cho_duyet: "Ch\u1EDD duy\u1EC7t",
+        cho_vat_tu: "Ch\u1EDD v\u1EADt t\u01B0",
+        da_cap_vat_tu: "\u0110\xE3 c\u1EA5p v\u1EADt t\u01B0",
+        dang_san_xuat: "\u0110ang s\u1EA3n xu\u1EA5t",
+        tam_dung: "T\u1EA1m d\u1EEBng",
+        cho_qc: "Ch\u1EDD QC",
+        cho_nhap_kho: "Ch\u1EDD nh\u1EADp kho",
+        cho_quyet_toan: "Ch\u1EDD quy\u1EBFt to\xE1n",
+        hoan_thanh: "Ho\xE0n th\xE0nh",
+        da_dong: "\u0110\xE3 \u0111\xF3ng",
+        huy: "H\u1EE7y"
+      };
+      var TABS = {
+        nhap_duyet: { label: "Nh\xE1p & ch\u1EDD duy\u1EC7t", statuses: ["nhap", "cho_duyet"] },
+        cho_vat_tu: { label: "Ch\u1EDD v\u1EADt t\u01B0", statuses: ["cho_vat_tu"] },
+        dang_sx: { label: "\u0110ang s\u1EA3n xu\u1EA5t", statuses: ["da_cap_vat_tu", "dang_san_xuat", "tam_dung"] },
+        cho_qc: { label: "Ch\u1EDD QC", statuses: ["cho_qc"] },
+        cho_nhap_kho: { label: "Ch\u1EDD nh\u1EADp kho", statuses: ["cho_nhap_kho"] },
+        cho_quyet_toan: { label: "Ch\u1EDD quy\u1EBFt to\xE1n", statuses: ["cho_quyet_toan"] },
+        hoan_thanh: { label: "Ho\xE0n th\xE0nh", statuses: ["hoan_thanh", "da_dong"] },
+        huy: { label: "H\u1EE7y", statuses: ["huy"] }
+      };
+      var tabOf = (status) => Object.keys(TABS).find((k) => TABS[k].statuses.includes(status));
+      var DONE = ["hoan_thanh", "da_dong", "huy"];
+      var PRIORITY = { 1: "Kh\u1EA9n", 2: "Cao", 3: "B\xECnh th\u01B0\u1EDDng" };
+      var today = () => (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+      var days = (a, b) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 864e5);
+      var nowIso = () => (/* @__PURE__ */ new Date()).toISOString();
+      var nextAlertCode = (db) => "CB-" + String(1e5 + db.prepare("SELECT COALESCE(MAX(id), 0) m FROM alerts").get().m + 1);
+      function metricsMap(db, ids) {
+        const out = {};
+        if (!ids.length) return out;
+        const list = ids.join(",");
+        for (const id of ids) out[id] = { qc_pass: 0, done_final: 0, defect: 0, wip: 0, rework: 0, imported: 0, pending_import: 0, reports_waiting: 0 };
+        for (const r of db.prepare(`SELECT r.order_id,
+      COALESCE(SUM(CASE WHEN s.is_final = 1 AND r.status = 'da_nghiem_thu' THEN r.qc_pass END), 0) AS qc_pass,
+      COALESCE(SUM(CASE WHEN s.is_final = 1 AND r.status != 'tra_lai' THEN r.quantity END), 0) AS done_final,
+      COALESCE(SUM(CASE WHEN r.status != 'tra_lai' THEN r.qty_defect + COALESCE(r.qc_defect, 0) END), 0) AS defect,
+      COALESCE(SUM(CASE WHEN r.status != 'tra_lai' THEN r.qty_wip END), 0) AS wip,
+      COALESCE(SUM(CASE WHEN r.status != 'tra_lai' THEN r.qty_rework END), 0) AS rework,
+      COALESCE(SUM(CASE WHEN r.status = 'cho_nghiem_thu' THEN 1 END), 0) AS reports_waiting
+    FROM production_reports r LEFT JOIN stages s ON s.id = r.stage_id WHERE r.order_id IN (${list}) GROUP BY r.order_id`).all()) Object.assign(out[r.order_id], r);
+        for (const r of db.prepare(`SELECT order_id,
+      COALESCE(SUM(CASE WHEN status IN ('da_nhap','nhap_thieu') THEN received_qty END), 0) AS imported,
+      COALESCE(SUM(CASE WHEN status = 'cho_kho_xac_nhan' THEN requested_qty END), 0) AS pending_import
+    FROM fg_receipts WHERE order_id IN (${list}) GROUP BY order_id`).all()) Object.assign(out[r.order_id], r);
+        return out;
+      }
+      function derive(o, m) {
+        const plan = o.plan_qty;
+        const missing_qc = Math.max(0, plan - m.qc_pass);
+        const waiting_import = Math.max(0, m.qc_pass - m.imported);
+        const can_request_import = Math.max(0, m.qc_pass - m.imported - m.pending_import);
+        const progress = plan > 0 ? Math.round(m.qc_pass / plan * 1e3) / 10 : null;
+        let risk = null, days_left = null;
+        if (o.due_date && !DONE.includes(o.status)) {
+          days_left = days(today(), o.due_date);
+          if (missing_qc > 0) {
+            if (days_left < 0) risk = "qua_han";
+            else {
+              const elapsed = Math.max(1, days(o.start_date || o.created_at.slice(0, 10), today()) + 1);
+              const rate = m.qc_pass / elapsed, needed = missing_qc / (days_left + 1);
+              if (rate < needed && !(m.qc_pass === 0 && days_left > 7)) risk = "nguy_co";
+            }
+          } else if (waiting_import > 0 && days_left < 0) risk = "qua_han";
+        }
+        return { ...m, missing_qc, waiting_import, can_request_import, progress, over_plan: m.qc_pass > plan, risk, days_left };
+      }
+      function orderMetrics(db, o) {
+        return derive(o, metricsMap(db, [o.id])[o.id]);
+      }
+      function setStatus(db, o, to, user, reason) {
+        if (o.status === to) return;
+        db.prepare("UPDATE production_orders SET status = ? WHERE id = ?").run(to, o.id);
+        audit(db, { user, action: "chuyen_trang_thai", objectType: "production_order", objectCode: o.code, changes: { tu: STATUS[o.status], sang: STATUS[to] }, reason: reason || null });
+        o.status = to;
+      }
+      function advance(db, orderId, user) {
+        const o = db.prepare("SELECT * FROM production_orders WHERE id = ?").get(orderId);
+        if (!o || DONE.includes(o.status) || ["nhap", "cho_duyet", "tam_dung"].includes(o.status)) return o;
+        const m = orderMetrics(db, o);
+        if (o.status === "cho_vat_tu") {
+          const got = db.prepare(`SELECT 1 FROM stock_moves WHERE order_id = ? AND move_type = 'xuat' AND ${OK("")}`).get(o.id);
+          if (got) setStatus(db, o, "da_cap_vat_tu", user, "\u0110\xE3 nh\u1EADn v\u1EADt t\u01B0 theo l\u1EC7nh");
+        }
+        if (o.status === "da_cap_vat_tu" && db.prepare("SELECT 1 FROM production_reports WHERE order_id = ?").get(o.id)) setStatus(db, o, "dang_san_xuat", user, "C\xF3 b\xE1o c\xE1o s\u1EA3n l\u01B0\u1EE3ng \u0111\u1EA7u ti\xEAn");
+        if (["dang_san_xuat", "cho_qc"].includes(o.status) && o.plan_qty > 0 && m.qc_pass >= o.plan_qty) setStatus(db, o, "cho_nhap_kho", user, "\u0110\u1EA1t QC \u0111\u1EE7 k\u1EBF ho\u1EA1ch");
+        if (o.status === "cho_nhap_kho" && m.qc_pass >= o.plan_qty && m.imported >= m.qc_pass) setStatus(db, o, "cho_quyet_toan", user, "\u0110\xE3 nh\u1EADp kho to\xE0n b\u1ED9 h\xE0ng \u0111\u1EA1t QC");
+        return o;
+      }
+      function materialNeeds(db, o, qtyBase) {
+        if (!o.bom_id) return [];
+        const base = qtyBase == null ? o.plan_qty : qtyBase;
+        return db.prepare(`SELECT bi.material_id, m.code, m.name, m.unit, bi.qty_per_unit, bi.loss_rate FROM bom_items bi JOIN materials m ON m.id = bi.material_id WHERE bi.bom_id = ? ORDER BY m.code`).all(o.bom_id).map((r) => ({ ...r, need: Math.ceil(r.qty_per_unit * (1 + r.loss_rate) * base * 1e3) / 1e3 }));
+      }
+      function materialIssued(db, orderId) {
+        const out = {};
+        for (const r of db.prepare(`SELECT material_id, COALESCE(SUM(COALESCE(received_qty, quantity)), 0) AS received,
+      COALESCE(SUM(CASE WHEN discrepancy_status = 'cho_xu_ly' THEN discrepancy_qty END), 0) AS open_diff
+    FROM stock_moves WHERE order_id = ? AND move_type = 'xuat' AND ${OK("")} GROUP BY material_id`).all(orderId)) out[r.material_id] = r;
+        for (const r of db.prepare(`SELECT l.material_id, COALESCE(SUM(l.requested_qty), 0) AS pending FROM material_request_lines l JOIN material_requests q ON q.id = l.request_id
+    LEFT JOIN stock_moves s ON s.id = l.move_id WHERE q.order_id = ? AND (q.status = 'cho_kho' OR s.status = 'cho_ky_nhan') GROUP BY l.material_id`).all(orderId))
+          (out[r.material_id] = out[r.material_id] || { material_id: r.material_id, received: 0, open_diff: 0 }).pending = r.pending;
+        return out;
+      }
+      function refreshRequest(db, requestId) {
+        const lines = db.prepare(`SELECT l.*, s.status AS move_status FROM material_request_lines l LEFT JOIN stock_moves s ON s.id = l.move_id WHERE l.request_id = ?`).all(requestId);
+        const q = db.prepare("SELECT * FROM material_requests WHERE id = ?").get(requestId);
+        if (!q || q.status === "cho_kho" || q.status === "huy") return;
+        const st = lines.map((l) => l.move_status);
+        let s = "dang_ban_giao";
+        if (st.every((x) => x && x !== "cho_ky_nhan")) {
+          if (st.every((x) => x === "tu_choi")) s = "tu_choi";
+          else if (st.every((x) => x === "da_ky_nhan")) s = "da_nhan_du";
+          else s = st.includes("nhan_thieu") ? "nhan_thieu" : "nhan_mot_phan";
+        }
+        if (s !== q.status) db.prepare("UPDATE material_requests SET status = ? WHERE id = ?").run(s, requestId);
+      }
+      var hooks = {
+        afterMove(db, moveId, user) {
+          const s = db.prepare("SELECT order_id FROM stock_moves WHERE id = ?").get(moveId);
+          if (!s || !s.order_id) return;
+          const l = db.prepare("SELECT request_id FROM material_request_lines WHERE move_id = ?").get(moveId);
+          if (l) refreshRequest(db, l.request_id);
+          advance(db, s.order_id, user);
+        }
+      };
+      function syncAlerts(db) {
+        const orders = db.prepare(`SELECT * FROM production_orders WHERE status NOT IN ('nhap','huy','da_dong')`).all();
+        const mm = metricsMap(db, orders.map((o) => o.id));
+        const want = /* @__PURE__ */ new Map();
+        for (const o of orders) {
+          const d = derive(o, mm[o.id]);
+          if (d.risk === "qua_han") want.set(`LSX:${o.code}:qua_han`, { o, group: "tien_do", pr: 0, content: `L\u1EC7nh ${o.code} qu\xE1 h\u1EA1n, c\xF2n thi\u1EBFu ${d.missing_qc} \u0111\u1EA1t QC`, impact: "Ch\u1EADm giao h\xE0ng", due: today() });
+          else if (d.risk === "nguy_co") want.set(`LSX:${o.code}:nguy_co`, { o, group: "tien_do", pr: 1, content: `L\u1EC7nh ${o.code} c\xF3 nguy c\u01A1 ch\u1EADm: c\xF2n ${d.missing_qc} \u0111\u1EA1t QC, ${d.days_left} ng\xE0y`, impact: "C\xF3 th\u1EC3 tr\u1EC5 h\u1EA1n ho\xE0n th\xE0nh", due: o.due_date });
+          if (o.status === "cho_nhap_kho" && d.waiting_import > 0 && d.pending_import === 0) want.set(`LSX:${o.code}:cho_nhap`, { o, group: "tien_do", pr: 2, content: `L\u1EC7nh ${o.code} c\xF2n ${d.waiting_import} h\xE0ng \u0111\u1EA1t QC ch\u01B0a \u0111\u1EC1 ngh\u1ECB nh\u1EADp kho`, impact: "H\xE0ng ch\u01B0a v\xE0o t\u1ED3n kh\u1EA3 d\u1EE5ng", due: null });
+          if (o.status === "cho_vat_tu") want.set(`LSX:${o.code}:thieu_vt`, { o, group: "vat_tu", pr: 1, content: `L\u1EC7nh ${o.code} ch\u1EDD v\u1EADt t\u01B0`, impact: "Ch\u01B0a th\u1EC3 b\u1EAFt \u0111\u1EA7u s\u1EA3n xu\u1EA5t", due: o.start_date });
+        }
+        for (const s of db.prepare(`SELECT s.*, o.code AS order_code, o.workshop_id FROM stock_moves s JOIN production_orders o ON o.id = s.order_id WHERE s.discrepancy_status = 'cho_xu_ly'`).all())
+          want.set(`PK:${s.code}:chenh_lech`, { o: { workshop_id: s.workshop_id, manager_id: s.created_by, code: s.order_code }, target: s.code, group: "vat_tu", pr: 1, content: `Phi\u1EBFu ${s.code} ch\xEAnh l\u1EC7ch ${s.discrepancy_qty} ch\u01B0a x\u1EED l\xFD`, impact: "L\u1EC7ch t\u1ED3n kho, ch\u01B0a \u0111\xF3ng \u0111\u01B0\u1EE3c l\u1EC7nh", due: null });
+        const open = db.prepare(`SELECT * FROM alerts WHERE resolved = 0 AND source_key IS NOT NULL`).all();
+        for (const a of open) if (!want.has(a.source_key)) {
+          db.prepare(`UPDATE alerts SET resolved = 1, status = 'da_dong' WHERE id = ?`).run(a.id);
+          audit(db, { user: null, action: "dong_canh_bao", objectType: "alert", objectCode: a.code, reason: "\u0110i\u1EC1u ki\u1EC7n c\u1EA3nh b\xE1o \u0111\xE3 h\u1EBFt (theo ch\u1EE9ng t\u1EEB)" });
+        }
+        const has = new Set(open.map((a) => a.source_key));
+        for (const [key, w] of want) if (!has.has(key)) {
+          db.prepare(`INSERT INTO alerts (code, group_code, priority, content, target, impact, workshop_id, assignee_id, due_date, status, source_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'moi', ?)`).run(nextAlertCode(db), w.group, w.pr, w.content, w.target || w.o.code, w.impact, w.o.workshop_id, w.o.manager_id, w.due, key);
+        }
+      }
+      module.exports = { nextAlertCode, STATUS, TABS, tabOf, DONE, PRIORITY, metricsMap, derive, orderMetrics, setStatus, advance, materialNeeds, materialIssued, refreshRequest, hooks, syncAlerts, today, days, nowIso };
+    }
+  });
+
+  // ../kfe/src/routes/catalog.js
+  var require_catalog = __commonJS({
+    "../kfe/src/routes/catalog.js"(exports, module) {
+      "use strict";
+      var { can, stripSensitive } = require_permissions();
+      var { audit } = require_audit();
+      var CODE_RE = /^[A-Za-z0-9._-]{1,30}$/;
+      var CATALOGS = {
+        departments: { label: "B\u1ED9 ph\u1EADn", table: "departments", fields: { code: "code", name: "text" } },
+        workshops: { label: "X\u01B0\u1EDFng s\u1EA3n xu\u1EA5t", table: "workshops", fields: { code: "code", name: "text", department_id: "ref:departments", manager_id: "ref:users", warehouse_id: "ref:warehouses" }, scopeCol: "id" },
+        warehouses: { label: "Kho", table: "warehouses", fields: { code: "code", name: "text", workshop_id: "ref:workshops" }, scopeCol: "workshop_id" },
+        materials: { label: "V\u1EADt t\u01B0", table: "materials", fields: { code: "code", name: "text", unit: "text", group_name: "opt", min_stock: "num", unit_price: "money" } },
+        brands: { label: "Th\u01B0\u01A1ng hi\u1EC7u", table: "brands", fields: { code: "code", name: "text" } },
+        customers: { label: "Kh\xE1ch h\xE0ng", table: "customers", fields: { code: "code", name: "text", is_oem: "bool", brand_id: "ref:brands" } }
+      };
+      var Bad = class extends Error {
+        constructor(status, msg, code) {
+          super(msg);
+          this.status = status;
+          this.code = code;
+        }
+      };
+      function clean(def, body, partial) {
+        const out = {};
+        for (const [f, kind] of Object.entries(def.fields)) {
+          if (!(f in body)) {
+            if (!partial && (kind === "code" || kind === "text")) throw new Bad(400, `Thi\u1EBFu tr\u01B0\u1EDDng ${f}.`, "MISSING_FIELD");
+            continue;
+          }
+          let v = body[f];
+          if (kind === "code") {
+            v = String(v || "").trim().toUpperCase();
+            if (!CODE_RE.test(v)) throw new Bad(400, "M\xE3 ch\u1EC9 g\u1ED3m ch\u1EEF, s\u1ED1, d\u1EA5u . _ - (t\u1ED1i \u0111a 30 k\xFD t\u1EF1).", "BAD_CODE");
+          } else if (kind === "text") {
+            v = String(v || "").trim();
+            if (!v || v.length > 200) throw new Bad(400, `Tr\u01B0\u1EDDng ${f} kh\xF4ng h\u1EE3p l\u1EC7.`, "BAD_FIELD");
+          } else if (kind === "opt") v = v == null || v === "" ? null : String(v).trim().slice(0, 200);
+          else if (kind === "num" || kind === "money") {
+            v = v === "" || v == null ? null : Number(v);
+            if (v != null && (!Number.isFinite(v) || v < 0)) throw new Bad(400, `Tr\u01B0\u1EDDng ${f} ph\u1EA3i l\xE0 s\u1ED1 kh\xF4ng \xE2m.`, "BAD_FIELD");
+            if (kind === "money" && v != null) v = Math.round(v);
+            if (kind === "num" && v == null) v = 0;
+          } else if (kind === "bool") v = v ? 1 : 0;
+          else if (kind.startsWith("ref:")) v = v === "" || v == null ? null : Number(v);
+          out[f] = v;
+        }
+        return out;
+      }
+      module.exports = function catalogRoutes(app, db, { need }) {
+        app.get("/api/catalog", need("view"), (req, res) => {
+          res.json(Object.entries(CATALOGS).map(([key, c]) => ({ key, label: c.label, fields: Object.keys(c.fields).filter((f) => req.ctx.sensitive || c.fields[f] !== "money") })));
+        });
+        app.get("/api/catalog/:name", need("view"), (req, res) => {
+          const def = CATALOGS[req.params.name];
+          if (!def) return res.status(404).json({ error: "Kh\xF4ng c\xF3 danh m\u1EE5c n\xE0y." });
+          const showAll = req.query.all === "1" && can(req.ctx, "manage_catalog");
+          const where = [showAll ? "1=1" : "active = 1"], params = [];
+          if (def.scopeCol && req.ctx.workshopId) {
+            where.push(`${def.scopeCol} = ?`);
+            params.push(req.ctx.workshopId);
+          }
+          const rows = db.prepare(`SELECT * FROM ${def.table} WHERE ${where.join(" AND ")} ORDER BY code`).all(...params);
+          res.json(rows.map((r) => stripSensitive(req.ctx, r)));
+        });
+        app.post("/api/catalog/:name", need("manage_catalog"), (req, res) => {
+          const def = CATALOGS[req.params.name];
+          if (!def) return res.status(404).json({ error: "Kh\xF4ng c\xF3 danh m\u1EE5c n\xE0y." });
+          try {
+            const v = clean(def, req.body || {}, false);
+            if ("unit_price" in v && !req.ctx.sensitive) delete v.unit_price;
+            const cols = Object.keys(v);
+            const r = db.prepare(`INSERT INTO ${def.table} (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`).run(...cols.map((c) => v[c]));
+            audit(db, { user: req.ctx.user, action: "tao_danh_muc", objectType: def.table, objectCode: v.code, changes: v, ip: req.ip });
+            res.status(201).json({ ok: true, id: r.lastInsertRowid });
+          } catch (e) {
+            if (e instanceof Bad) return res.status(e.status).json({ error: e.message, code: e.code });
+            if (/UNIQUE/.test(e.message)) return res.status(409).json({ error: "M\xE3 \u0111\xE3 t\u1ED3n t\u1EA1i.", code: "DUPLICATE_CODE" });
+            if (/FOREIGN KEY/.test(e.message)) return res.status(400).json({ error: "Li\xEAn k\u1EBFt t\u1EDBi danh m\u1EE5c kh\xE1c kh\xF4ng h\u1EE3p l\u1EC7.", code: "BAD_REFERENCE" });
+            throw e;
+          }
+        });
+        app.patch("/api/catalog/:name/:id", need("manage_catalog"), (req, res) => {
+          const def = CATALOGS[req.params.name];
+          if (!def) return res.status(404).json({ error: "Kh\xF4ng c\xF3 danh m\u1EE5c n\xE0y." });
+          const old = db.prepare(`SELECT * FROM ${def.table} WHERE id = ?`).get(req.params.id);
+          if (!old) return res.status(404).json({ error: "Kh\xF4ng t\xECm th\u1EA5y b\u1EA3n ghi." });
+          try {
+            const v = clean(def, req.body || {}, true);
+            if ("unit_price" in v && !req.ctx.sensitive) delete v.unit_price;
+            if ("active" in (req.body || {})) v.active = req.body.active ? 1 : 0;
+            const cols = Object.keys(v);
+            if (!cols.length) return res.json({ ok: true });
+            db.prepare(`UPDATE ${def.table} SET ${cols.map((c) => c + " = ?").join(", ")} WHERE id = ?`).run(...cols.map((c) => v[c]), old.id);
+            const diff = Object.fromEntries(cols.filter((c) => old[c] !== v[c]).map((c) => [c, [old[c], v[c]]]));
+            audit(db, { user: req.ctx.user, action: "active" in v && v.active === 0 ? "ngung_danh_muc" : "sua_danh_muc", objectType: def.table, objectCode: old.code, changes: diff, ip: req.ip });
+            res.json({ ok: true });
+          } catch (e) {
+            if (e instanceof Bad) return res.status(e.status).json({ error: e.message, code: e.code });
+            if (/UNIQUE/.test(e.message)) return res.status(409).json({ error: "M\xE3 \u0111\xE3 t\u1ED3n t\u1EA1i.", code: "DUPLICATE_CODE" });
+            if (/FOREIGN KEY/.test(e.message)) return res.status(400).json({ error: "Li\xEAn k\u1EBFt t\u1EDBi danh m\u1EE5c kh\xE1c kh\xF4ng h\u1EE3p l\u1EC7.", code: "BAD_REFERENCE" });
+            throw e;
+          }
+        });
+      };
+      module.exports.CATALOGS = CATALOGS;
+    }
+  });
+
+  // ../kfe/demo/alias-crypto.js
+  var require_alias_crypto = __commonJS({
+    "../kfe/demo/alias-crypto.js"(exports, module) {
+      module.exports = require_shims().nodeCrypto;
+    }
+  });
+
+  // ../kfe/src/routes/users.js
+  var require_users = __commonJS({
+    "../kfe/src/routes/users.js"(exports, module) {
+      "use strict";
+      var crypto = require_alias_crypto();
+      var { ROLE_DEFS } = require_permissions();
+      var { hashPassword, verifyPassword } = require_alias_auth();
+      var { audit } = require_audit();
+      var USERNAME_RE = /^[a-z0-9._-]{3,40}$/;
+      var tempPassword = () => crypto.randomBytes(9).toString("base64url");
+      var isDate = (s) => s == null || s === "" || /^\d{4}-\d{2}-\d{2}$/.test(s);
+      module.exports = function userRoutes(app, db, { need }) {
+        const listUsers = () => {
+          const users = db.prepare(`SELECT u.id, u.username, u.full_name, u.active, u.position, u.department_id, u.workshop_id, u.must_change_password,
+      d.name AS department_name, w.code AS workshop_code FROM users u
+      LEFT JOIN departments d ON d.id = u.department_id LEFT JOIN workshops w ON w.id = u.workshop_id ORDER BY u.username`).all();
+          const roles = db.prepare(`SELECT r.*, w.code AS workshop_code FROM user_roles r LEFT JOIN workshops w ON w.id = r.workshop_id`).all();
+          return users.map((u) => ({ ...u, roles: roles.filter((r) => r.user_id === u.id).map((r) => ({ ...r, label: (ROLE_DEFS[r.role] || {}).label || r.role })) }));
+        };
+        app.get("/api/roles", need("view"), (req, res) => {
+          res.json(Object.entries(ROLE_DEFS).map(([key, d]) => ({ key, label: d.label, actions: d.actions, sensitive: d.sensitive })));
+        });
+        app.get("/api/people", need("view"), (req, res) => {
+          res.json(db.prepare("SELECT id, full_name, workshop_id FROM users WHERE active = 1 ORDER BY full_name").all());
+        });
+        app.get("/api/users", need("manage_users"), (req, res) => res.json(listUsers()));
+        app.post("/api/users", need("manage_users"), (req, res) => {
+          const b = req.body || {};
+          const username = String(b.username || "").trim().toLowerCase();
+          const full = String(b.full_name || "").trim();
+          if (!USERNAME_RE.test(username)) return res.status(400).json({ error: "T\xEAn \u0111\u0103ng nh\u1EADp 3\u201340 k\xFD t\u1EF1: ch\u1EEF th\u01B0\u1EDDng, s\u1ED1, d\u1EA5u . _ -", code: "BAD_USERNAME" });
+          if (!full) return res.status(400).json({ error: "Thi\u1EBFu h\u1ECD t\xEAn." });
+          const pw = tempPassword();
+          try {
+            const r = db.prepare(`INSERT INTO users (username, full_name, password_hash, department_id, workshop_id, position, must_change_password) VALUES (?, ?, ?, ?, ?, ?, 1)`).run(username, full, hashPassword(pw), b.department_id || null, b.workshop_id || null, b.position || null);
+            audit(db, { user: req.ctx.user, action: "tao_tai_khoan", objectType: "user", objectCode: username, ip: req.ip });
+            res.status(201).json({ ok: true, id: r.lastInsertRowid, temp_password: pw });
+          } catch (e) {
+            if (/UNIQUE/.test(e.message)) return res.status(409).json({ error: "T\xEAn \u0111\u0103ng nh\u1EADp \u0111\xE3 t\u1ED3n t\u1EA1i.", code: "DUPLICATE_USERNAME" });
+            if (/FOREIGN KEY/.test(e.message)) return res.status(400).json({ error: "B\u1ED9 ph\u1EADn ho\u1EB7c x\u01B0\u1EDFng kh\xF4ng h\u1EE3p l\u1EC7." });
+            throw e;
+          }
+        });
+        app.patch("/api/users/:id", need("manage_users"), (req, res) => {
+          const id = Number(req.params.id), b = req.body || {};
+          const u = db.prepare("SELECT * FROM users WHERE id = ?").get(id);
+          if (!u) return res.status(404).json({ error: "Kh\xF4ng t\xECm th\u1EA5y t\xE0i kho\u1EA3n." });
+          if (id === req.ctx.user.id && "active" in b) return res.status(403).json({ error: "Kh\xF4ng t\u1EF1 kh\xF3a ho\u1EB7c m\u1EDF t\xE0i kho\u1EA3n c\u1EE7a ch\xEDnh m\xECnh.", code: "SELF_CHANGE" });
+          const v = {};
+          if ("full_name" in b) v.full_name = String(b.full_name).trim() || u.full_name;
+          if ("position" in b) v.position = b.position || null;
+          if ("department_id" in b) v.department_id = b.department_id || null;
+          if ("workshop_id" in b) v.workshop_id = b.workshop_id || null;
+          if ("active" in b) v.active = b.active ? 1 : 0;
+          const cols = Object.keys(v);
+          if (cols.length) db.prepare(`UPDATE users SET ${cols.map((c) => c + " = ?").join(", ")} WHERE id = ?`).run(...cols.map((c) => v[c]), id);
+          audit(db, { user: req.ctx.user, action: "active" in v ? v.active ? "mo_tai_khoan" : "khoa_tai_khoan" : "sua_tai_khoan", objectType: "user", objectCode: u.username, changes: v, ip: req.ip });
+          res.json({ ok: true });
+        });
+        app.post("/api/users/:id/reset-password", need("manage_users"), (req, res) => {
+          const u = db.prepare("SELECT * FROM users WHERE id = ?").get(req.params.id);
+          if (!u) return res.status(404).json({ error: "Kh\xF4ng t\xECm th\u1EA5y t\xE0i kho\u1EA3n." });
+          const pw = tempPassword();
+          db.prepare("UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?").run(hashPassword(pw), u.id);
+          audit(db, { user: req.ctx.user, action: "cap_lai_mat_khau", objectType: "user", objectCode: u.username, ip: req.ip });
+          res.json({ ok: true, temp_password: pw });
+        });
+        app.post("/api/users/:id/roles", need("manage_users"), (req, res) => {
+          const id = Number(req.params.id), b = req.body || {};
+          if (id === req.ctx.user.id) return res.status(403).json({ error: "Kh\xF4ng \u0111\u01B0\u1EE3c t\u1EF1 c\u1EA5p ho\u1EB7c thay \u0111\u1ED5i quy\u1EC1n c\u1EE7a ch\xEDnh m\xECnh.", code: "SELF_ELEVATION" });
+          const u = db.prepare("SELECT * FROM users WHERE id = ?").get(id);
+          if (!u) return res.status(404).json({ error: "Kh\xF4ng t\xECm th\u1EA5y t\xE0i kho\u1EA3n." });
+          if (!ROLE_DEFS[b.role]) return res.status(400).json({ error: "Vai tr\xF2 kh\xF4ng h\u1EE3p l\u1EC7.", code: "BAD_ROLE" });
+          if (!isDate(b.valid_from) || !isDate(b.valid_to) || b.valid_from && b.valid_to && b.valid_to < b.valid_from) return res.status(400).json({ error: "Th\u1EDDi h\u1EA1n hi\u1EC7u l\u1EF1c kh\xF4ng h\u1EE3p l\u1EC7." });
+          const limit = Math.max(0, Math.round(Number(b.approval_limit) || 0));
+          if (limit > 0 && !ROLE_DEFS[b.role].actions.includes("approve")) return res.status(400).json({ error: "Vai tr\xF2 n\xE0y kh\xF4ng c\xF3 quy\u1EC1n ph\xEA duy\u1EC7t n\xEAn kh\xF4ng \u0111\u1EB7t h\u1EA1n m\u1EE9c.", code: "LIMIT_WITHOUT_APPROVE" });
+          try {
+            const r = db.prepare(`INSERT INTO user_roles (user_id, role, company_id, department_id, workshop_id, warehouse_id, approval_limit, valid_from, valid_to) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)`).run(id, b.role, b.department_id || null, b.workshop_id || null, b.warehouse_id || null, limit, b.valid_from || null, b.valid_to || null);
+            audit(db, { user: req.ctx.user, action: "thay_doi_quyen", objectType: "user", objectCode: u.username, changes: { them_vai_tro: b.role, workshop_id: b.workshop_id || null, approval_limit: limit, valid_from: b.valid_from || null, valid_to: b.valid_to || null }, reason: b.reason || null, ip: req.ip });
+            res.status(201).json({ ok: true, id: r.lastInsertRowid });
+          } catch (e) {
+            if (/FOREIGN KEY/.test(e.message)) return res.status(400).json({ error: "B\u1ED9 ph\u1EADn, x\u01B0\u1EDFng ho\u1EB7c kho kh\xF4ng h\u1EE3p l\u1EC7." });
+            throw e;
+          }
+        });
+        app.delete("/api/users/:id/roles/:rid", need("manage_users"), (req, res) => {
+          const id = Number(req.params.id);
+          if (id === req.ctx.user.id) return res.status(403).json({ error: "Kh\xF4ng \u0111\u01B0\u1EE3c t\u1EF1 thay \u0111\u1ED5i quy\u1EC1n c\u1EE7a ch\xEDnh m\xECnh.", code: "SELF_ELEVATION" });
+          const r = db.prepare("SELECT r.*, u.username FROM user_roles r JOIN users u ON u.id = r.user_id WHERE r.id = ? AND r.user_id = ?").get(req.params.rid, id);
+          if (!r) return res.status(404).json({ error: "Kh\xF4ng t\xECm th\u1EA5y vai tr\xF2." });
+          db.prepare("DELETE FROM user_roles WHERE id = ?").run(r.id);
+          audit(db, { user: req.ctx.user, action: "thay_doi_quyen", objectType: "user", objectCode: r.username, changes: { thu_hoi_vai_tro: r.role, workshop_id: r.workshop_id }, reason: (req.body || {}).reason || null, ip: req.ip });
+          res.json({ ok: true });
+        });
+        app.post("/api/me/password", (req, res) => {
+          const { old_password, new_password } = req.body || {};
+          const u = db.prepare("SELECT * FROM users WHERE id = ?").get(req.ctx.user.id);
+          if (!verifyPassword(String(old_password || ""), u.password_hash)) return res.status(400).json({ error: "M\u1EADt kh\u1EA9u hi\u1EC7n t\u1EA1i kh\xF4ng \u0111\xFAng." });
+          if (String(new_password || "").length < 8) return res.status(400).json({ error: "M\u1EADt kh\u1EA9u m\u1EDBi t\u1ED1i thi\u1EC3u 8 k\xFD t\u1EF1." });
+          db.prepare("UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?").run(hashPassword(String(new_password)), u.id);
+          audit(db, { user: req.ctx.user, action: "doi_mat_khau", objectType: "user", objectCode: u.username, ip: req.ip });
+          res.json({ ok: true });
+        });
+      };
+    }
+  });
+
+  // ../kfe/src/routes/stock.js
+  var require_stock = __commonJS({
+    "../kfe/src/routes/stock.js"(exports, module) {
+      "use strict";
+      var { can, stripSensitive } = require_permissions();
+      var { audit } = require_audit();
+      var { Denied } = require_approval();
+      var currentPeriod = () => (/* @__PURE__ */ new Date()).toISOString().slice(0, 7);
+      var { BAL, RES, balanceOf: coreBalance, nextCode: coreNextCode } = require_stock_core();
+      module.exports = function stockRoutes(app, db, { need, idempotent, hooks = { afterMove() {
+      } } }) {
+        function scopedWarehouseIds(ctx) {
+          const rows = ctx.workshopId ? db.prepare("SELECT id FROM warehouses WHERE active = 1 AND workshop_id = ?").all(ctx.workshopId) : db.prepare("SELECT id FROM warehouses WHERE active = 1").all();
+          return rows.map((r) => r.id);
+        }
+        const inList = (ids) => ids.length ? ids.join(",") : "-1";
+        const balanceOf = (w, m) => coreBalance(db, w, m);
+        function checkMinStock(wh, mat) {
+          const b = balanceOf(wh.id, mat.id);
+          if (!(mat.min_stock > 0) || b.onHand >= mat.min_stock) return;
+          const target = `${mat.code} \xB7 ${wh.code}`;
+          const open = db.prepare(`SELECT 1 FROM alerts WHERE group_code = 'vat_tu' AND target = ? AND resolved = 0`).get(target);
+          if (open) return;
+          db.prepare(`INSERT INTO alerts (code, group_code, priority, content, target, impact, workshop_id, assignee_id, due_date, status)
+      VALUES (?, 'vat_tu', 1, ?, ?, 'Nguy c\u01A1 thi\u1EBFu v\u1EADt t\u01B0 cho s\u1EA3n xu\u1EA5t', ?, NULL, NULL, 'moi')`).run("CB-" + String(1e5 + db.prepare("SELECT COALESCE(MAX(id), 0) m FROM alerts").get().m + 1), `T\u1ED3n kho d\u01B0\u1EDBi \u0111\u1ECBnh m\u1EE9c: c\xF2n ${b.onHand} / ${mat.min_stock} ${mat.unit}`, target, wh.workshop_id);
+        }
+        app.get("/api/stock/balance", need("view"), (req, res) => {
+          const ids = scopedWarehouseIds(req.ctx);
+          const rows = db.prepare(`SELECT w.id AS warehouse_id, w.code AS warehouse_code, w.name AS warehouse_name,
+        m.id AS material_id, m.code AS material_code, m.name AS material_name, m.unit, m.min_stock, m.unit_price,
+        ${BAL("s.")} AS on_hand,
+        ${RES("s.")} AS reserved
+      FROM stock_moves s JOIN warehouses w ON w.id = s.warehouse_id JOIN materials m ON m.id = s.material_id
+      WHERE s.warehouse_id IN (${inList(ids)}) ${req.query.warehouse ? "AND w.code = ?" : ""}
+      GROUP BY w.id, m.id ORDER BY w.code, m.code`).all(...req.query.warehouse ? [req.query.warehouse] : []);
+          res.json(rows.map((r) => stripSensitive(req.ctx, { ...r, available: r.on_hand - r.reserved, below_min: r.min_stock > 0 && r.on_hand < r.min_stock, amount: r.unit_price == null ? null : Math.round(r.on_hand * r.unit_price) })));
+        });
+        app.get("/api/stock/moves", need("view"), (req, res) => {
+          const ids = scopedWarehouseIds(req.ctx);
+          const where = [`s.warehouse_id IN (${inList(ids)})`], params = [];
+          if (req.ctx.ownOnly) {
+            where.push("(s.receiver_id = ? OR s.created_by = ?)");
+            params.push(req.ctx.user.id, req.ctx.user.id);
+          }
+          if (req.query.type) {
+            where.push("s.move_type = ?");
+            params.push(req.query.type);
+          }
+          if (req.query.status) {
+            where.push("s.status = ?");
+            params.push(req.query.status);
+          }
+          const rows = db.prepare(`SELECT s.*, w.code AS warehouse_code, m.code AS material_code, m.name AS material_name, m.unit,
+        c.full_name AS created_by_name, r.full_name AS receiver_name
+      FROM stock_moves s JOIN warehouses w ON w.id = s.warehouse_id JOIN materials m ON m.id = s.material_id
+      JOIN users c ON c.id = s.created_by JOIN users r ON r.id = s.receiver_id
+      WHERE ${where.join(" AND ")} ORDER BY s.id DESC LIMIT 500`).all(...params);
+          res.json(rows.map((r) => stripSensitive(req.ctx, { ...r, amount: r.unit_price == null ? null : Math.round(r.quantity * r.unit_price), can_sign: r.status === "cho_ky_nhan" && r.receiver_id === req.ctx.user.id })));
+        });
+        app.post("/api/stock/moves", need("create"), idempotent((req) => {
+          const b = req.body || {}, ctx = req.ctx;
+          if (!["nhap", "xuat"].includes(b.move_type)) throw new Denied(400, "BAD_TYPE", "Lo\u1EA1i phi\u1EBFu ph\u1EA3i l\xE0 nh\u1EADp ho\u1EB7c xu\u1EA5t.");
+          const qty = Number(b.quantity);
+          if (!(qty > 0)) throw new Denied(400, "BAD_QTY", "S\u1ED1 l\u01B0\u1EE3ng ph\u1EA3i l\u1EDBn h\u01A1n 0.");
+          const wh = db.prepare("SELECT * FROM warehouses WHERE id = ? AND active = 1").get(b.warehouse_id);
+          if (!wh || !scopedWarehouseIds(ctx).includes(wh.id)) throw new Denied(404, "NOT_FOUND", "Kho kh\xF4ng t\u1ED3n t\u1EA1i ho\u1EB7c ngo\xE0i ph\u1EA1m vi \u0111\u01B0\u1EE3c c\u1EA5p.");
+          const mat = db.prepare("SELECT * FROM materials WHERE id = ? AND active = 1").get(b.material_id);
+          if (!mat) throw new Denied(404, "NOT_FOUND", "V\u1EADt t\u01B0 kh\xF4ng t\u1ED3n t\u1EA1i ho\u1EB7c \u0111\xE3 ng\u1EEBng s\u1EED d\u1EE5ng.");
+          const receiver = db.prepare("SELECT * FROM users WHERE id = ? AND active = 1").get(b.receiver_id);
+          if (!receiver) throw new Denied(400, "BAD_RECEIVER", "Ng\u01B0\u1EDDi nh\u1EADn kh\xF4ng h\u1EE3p l\u1EC7.");
+          if (receiver.id === ctx.user.id) throw new Denied(403, "SOD_SAME_PERSON", "Ng\u01B0\u1EDDi l\u1EADp phi\u1EBFu (ng\u01B0\u1EDDi giao) ph\u1EA3i kh\xE1c ng\u01B0\u1EDDi nh\u1EADn.");
+          const period = currentPeriod();
+          const p = db.prepare("SELECT locked FROM periods WHERE period = ?").get(period);
+          if (p && p.locked) throw new Denied(423, "PERIOD_LOCKED", `K\u1EF3 ${period} \u0111\xE3 kh\xF3a.`);
+          if (!p) db.prepare("INSERT INTO periods (period, locked) VALUES (?, 0)").run(period);
+          if (b.move_type === "xuat") {
+            const bal = balanceOf(wh.id, mat.id);
+            if (bal.available < qty) throw new Denied(409, "INSUFFICIENT_STOCK", `Kh\xF4ng \u0111\u1EE7 t\u1ED3n kh\u1EA3 d\u1EE5ng: c\xF2n ${bal.available} ${mat.unit} (\u0111\xE3 tr\u1EEB ${bal.reserved} \u0111ang ch\u1EDD xu\u1EA5t).`);
+          }
+          const price = ctx.sensitive && b.unit_price != null && b.unit_price !== "" ? Math.round(Number(b.unit_price)) : mat.unit_price;
+          const code = coreNextCode(db, "stock_moves", (b.move_type === "nhap" ? "PN-" : "PX-") + period.replace("-", "").slice(2) + "-");
+          db.prepare(`INSERT INTO stock_moves (code, move_type, warehouse_id, material_id, quantity, unit_price, period, ref, note, created_by, receiver_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(code, b.move_type, wh.id, mat.id, qty, price ?? null, period, b.ref || null, b.note || null, ctx.user.id, receiver.id, (/* @__PURE__ */ new Date()).toISOString());
+          audit(db, { user: ctx.user, action: "tao_chung_tu", objectType: "stock_move", objectCode: code, changes: { loai: b.move_type, kho: wh.code, vat_tu: mat.code, so_luong: qty, nguoi_nhan: receiver.username }, ip: req.ip });
+          return { ok: true, code };
+        }));
+        app.post("/api/stock/moves/:id/receive", need("view"), idempotent((req) => {
+          const s = db.prepare("SELECT * FROM stock_moves WHERE id = ?").get(req.params.id);
+          if (!s || !scopedWarehouseIds(req.ctx).includes(s.warehouse_id) && s.receiver_id !== req.ctx.user.id) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng t\xECm th\u1EA5y phi\u1EBFu.");
+          if (s.receiver_id !== req.ctx.user.id) throw new Denied(403, "NOT_RECEIVER", "Ch\u1EC9 ng\u01B0\u1EDDi nh\u1EADn \u0111\u01B0\u1EE3c x\xE1c nh\u1EADn. Ng\u01B0\u1EDDi giao kh\xF4ng \u0111\u01B0\u1EE3c x\xE1c nh\u1EADn thay.");
+          if (s.status !== "cho_ky_nhan") throw new Denied(409, "INVALID_STATE", "Phi\u1EBFu \u0111\xE3 \u0111\u01B0\u1EE3c x\xE1c nh\u1EADn ho\u1EB7c \u0111\xE3 h\u1EE7y.");
+          const p = db.prepare("SELECT locked FROM periods WHERE period = ?").get(s.period);
+          if (p && p.locked) throw new Denied(423, "PERIOD_LOCKED", `K\u1EF3 ${s.period} \u0111\xE3 kh\xF3a.`);
+          const b = req.body || {}, mode = b.mode || "du", reason = String(b.reason || "").trim(), now = (/* @__PURE__ */ new Date()).toISOString();
+          if (mode === "tu_choi") {
+            if (!reason) throw new Denied(400, "REASON_REQUIRED", "T\u1EEB ch\u1ED1i ph\u1EA3i c\xF3 l\xFD do.");
+            db.prepare(`UPDATE stock_moves SET status = 'tu_choi', reject_reason = ?, signed_at = ? WHERE id = ?`).run(reason, now, s.id);
+            audit(db, { user: req.ctx.user, action: "tu_choi_nhan", objectType: "stock_move", objectCode: s.code, reason, ip: req.ip });
+            hooks.afterMove(db, s.id, req.ctx.user);
+            return { ok: true, status: "tu_choi" };
+          }
+          let got = s.quantity;
+          if (mode === "thieu") {
+            got = Number(b.received_qty);
+            if (!(got >= 0) || got >= s.quantity) throw new Denied(400, "BAD_QTY", "S\u1ED1 th\u1EF1c nh\u1EADn ph\u1EA3i nh\u1ECF h\u01A1n s\u1ED1 giao v\xE0 kh\xF4ng \xE2m.");
+            if (!reason) throw new Denied(400, "REASON_REQUIRED", "Nh\u1EADn thi\u1EBFu ph\u1EA3i ghi l\xFD do.");
+          } else if (mode !== "du") throw new Denied(400, "BAD_MODE", "C\xE1ch nh\u1EADn kh\xF4ng h\u1EE3p l\u1EC7.");
+          if (s.move_type === "xuat") {
+            const bal = balanceOf(s.warehouse_id, s.material_id);
+            if (bal.onHand < got) throw new Denied(409, "INSUFFICIENT_STOCK", `T\u1ED3n th\u1EF1c t\u1EBF kh\xF4ng \u0111\u1EE7: c\xF2n ${bal.onHand}.`);
+          }
+          const short = s.quantity - got;
+          db.prepare(`UPDATE stock_moves SET status = ?, received_qty = ?, discrepancy_qty = ?, discrepancy_status = ?, discrepancy_note = ?, signed_at = ? WHERE id = ?`).run(short > 0 ? "nhan_thieu" : "da_ky_nhan", got, short > 0 ? short : null, short > 0 ? "cho_xu_ly" : null, short > 0 ? reason : null, now, s.id);
+          audit(db, { user: req.ctx.user, action: short > 0 ? "nhan_thieu" : "ky_nhan", objectType: "stock_move", objectCode: s.code, changes: { giao: s.quantity, thuc_nhan: got, chenh_lech: short }, reason: reason || null, ip: req.ip });
+          const wh = db.prepare("SELECT * FROM warehouses WHERE id = ?").get(s.warehouse_id);
+          const mat = db.prepare("SELECT * FROM materials WHERE id = ?").get(s.material_id);
+          checkMinStock(wh, mat);
+          hooks.afterMove(db, s.id, req.ctx.user);
+          return { ok: true, status: short > 0 ? "nhan_thieu" : "da_ky_nhan", received_qty: got, discrepancy_qty: short };
+        }));
+        app.post("/api/stock/moves/:id/resolve", need("stock"), idempotent((req) => {
+          const s = db.prepare("SELECT * FROM stock_moves WHERE id = ?").get(req.params.id);
+          if (!s || !scopedWarehouseIds(req.ctx).includes(s.warehouse_id)) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng t\xECm th\u1EA5y phi\u1EBFu.");
+          if (s.discrepancy_status !== "cho_xu_ly") throw new Denied(409, "INVALID_STATE", "Phi\u1EBFu kh\xF4ng c\xF3 ch\xEAnh l\u1EC7ch \u0111ang ch\u1EDD x\u1EED l\xFD.");
+          if (s.receiver_id === req.ctx.user.id) throw new Denied(403, "SOD_SELF_RESOLVE", "Ng\u01B0\u1EDDi nh\u1EADn kh\xF4ng t\u1EF1 x\u1EED l\xFD ch\xEAnh l\u1EC7ch c\u1EE7a m\xECnh.");
+          const b = req.body || {}, note = String(b.note || "").trim();
+          if (!["con_trong_kho", "hao_hut"].includes(b.resolution)) throw new Denied(400, "BAD_RESOLUTION", "Ch\u1ECDn: c\xF2n trong kho ho\u1EB7c hao h\u1EE5t.");
+          if (!note) throw new Denied(400, "REASON_REQUIRED", "Ph\u1EA3i ghi bi\xEAn b\u1EA3n/l\xFD do x\u1EED l\xFD.");
+          db.prepare("UPDATE stock_moves SET discrepancy_status = ?, discrepancy_note = ? WHERE id = ?").run(b.resolution, (s.discrepancy_note ? s.discrepancy_note + " | " : "") + note, s.id);
+          audit(db, { user: req.ctx.user, action: "xu_ly_chenh_lech", objectType: "stock_move", objectCode: s.code, changes: { chenh_lech: s.discrepancy_qty, ket_qua: b.resolution }, reason: note, ip: req.ip });
+          hooks.afterMove(db, s.id, req.ctx.user);
+          return { ok: true };
+        }));
+        app.post("/api/stock/moves/:id/sign", need("view"), idempotent((req) => {
+          const s = db.prepare("SELECT * FROM stock_moves WHERE id = ?").get(req.params.id);
+          if (!s || !scopedWarehouseIds(req.ctx).includes(s.warehouse_id) && s.receiver_id !== req.ctx.user.id) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng t\xECm th\u1EA5y phi\u1EBFu.");
+          if (s.receiver_id !== req.ctx.user.id) throw new Denied(403, "NOT_RECEIVER", "Ch\u1EC9 ng\u01B0\u1EDDi nh\u1EADn \u0111\u01B0\u1EE3c k\xFD nh\u1EADn. Ng\u01B0\u1EDDi giao kh\xF4ng \u0111\u01B0\u1EE3c x\xE1c nh\u1EADn thay.");
+          if (s.status !== "cho_ky_nhan") throw new Denied(409, "INVALID_STATE", "Phi\u1EBFu \u0111\xE3 \u0111\u01B0\u1EE3c k\xFD nh\u1EADn ho\u1EB7c \u0111\xE3 h\u1EE7y.");
+          const p = db.prepare("SELECT locked FROM periods WHERE period = ?").get(s.period);
+          if (p && p.locked) throw new Denied(423, "PERIOD_LOCKED", `K\u1EF3 ${s.period} \u0111\xE3 kh\xF3a.`);
+          if (s.move_type === "xuat") {
+            const bal = balanceOf(s.warehouse_id, s.material_id);
+            if (bal.onHand < s.quantity) throw new Denied(409, "INSUFFICIENT_STOCK", `T\u1ED3n th\u1EF1c t\u1EBF kh\xF4ng \u0111\u1EE7: c\xF2n ${bal.onHand}.`);
+          }
+          db.prepare(`UPDATE stock_moves SET status = 'da_ky_nhan', signed_at = ? WHERE id = ?`).run((/* @__PURE__ */ new Date()).toISOString(), s.id);
+          audit(db, { user: req.ctx.user, action: "ky_nhan", objectType: "stock_move", objectCode: s.code, changes: { so_luong: s.quantity }, ip: req.ip });
+          const wh = db.prepare("SELECT * FROM warehouses WHERE id = ?").get(s.warehouse_id);
+          const mat = db.prepare("SELECT * FROM materials WHERE id = ?").get(s.material_id);
+          checkMinStock(wh, mat);
+          hooks.afterMove(db, s.id, req.ctx.user);
+          return { ok: true };
+        }));
+        app.post("/api/stock/moves/:id/cancel", need("create"), idempotent((req) => {
+          const s = db.prepare("SELECT * FROM stock_moves WHERE id = ?").get(req.params.id);
+          if (!s || !scopedWarehouseIds(req.ctx).includes(s.warehouse_id)) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng t\xECm th\u1EA5y phi\u1EBFu.");
+          if (s.created_by !== req.ctx.user.id) throw new Denied(403, "NOT_CREATOR", "Ch\u1EC9 ng\u01B0\u1EDDi l\u1EADp phi\u1EBFu \u0111\u01B0\u1EE3c h\u1EE7y phi\u1EBFu ch\u01B0a k\xFD nh\u1EADn.");
+          if (s.status !== "cho_ky_nhan") throw new Denied(409, "INVALID_STATE", "Ch\u1EC9 h\u1EE7y \u0111\u01B0\u1EE3c phi\u1EBFu \u0111ang ch\u1EDD k\xFD nh\u1EADn.");
+          const reason = String((req.body || {}).reason || "").trim();
+          if (!reason) throw new Denied(400, "REASON_REQUIRED", "Ph\u1EA3i nh\u1EADp l\xFD do h\u1EE7y.");
+          db.prepare(`UPDATE stock_moves SET status = 'da_huy' WHERE id = ?`).run(s.id);
+          audit(db, { user: req.ctx.user, action: "huy_chung_tu", objectType: "stock_move", objectCode: s.code, reason, ip: req.ip });
+          return { ok: true };
+        }));
+      };
+    }
+  });
+
+  // ../kfe/src/routes/products.js
+  var require_products = __commonJS({
+    "../kfe/src/routes/products.js"(exports, module) {
+      "use strict";
+      var { can, stripSensitive } = require_permissions();
+      var { audit } = require_audit();
+      var { Denied } = require_approval();
+      var GROUPS = { theo: "Th\u1EBBo", truc: "Tr\u1EE5c", phao: "Phao" };
+      module.exports = function productRoutes(app, db, { need, idempotent }) {
+        app.get("/api/products/skus", need("view"), (req, res) => {
+          const skus = db.prepare(`SELECT k.*, b.name AS brand_name,
+        (SELECT version FROM boms WHERE sku_id = k.id AND status = 'da_duyet' ORDER BY version DESC LIMIT 1) AS bom_version
+      FROM skus k LEFT JOIN brands b ON b.id = k.brand_id ORDER BY k.code`).all();
+          res.json({ groups: GROUPS, skus });
+        });
+        app.post("/api/products/skus", need("manage_catalog"), (req, res) => {
+          const b = req.body || {}, code = String(b.code || "").trim().toUpperCase(), name = String(b.name || "").trim();
+          if (!/^[A-Z0-9._#-]{1,40}$/.test(code) || !name) return res.status(400).json({ error: "M\xE3 SKU (ch\u1EEF, s\u1ED1, . _ # -) v\xE0 t\xEAn l\xE0 b\u1EAFt bu\u1ED9c." });
+          if (!GROUPS[b.product_group]) return res.status(400).json({ error: "Ch\u1ECDn nh\xF3m s\u1EA3n ph\u1EA9m: th\u1EBBo, tr\u1EE5c ho\u1EB7c phao." });
+          if (!String(b.unit || "").trim()) return res.status(400).json({ error: "Thi\u1EBFu \u0111\u01A1n v\u1ECB t\xEDnh." });
+          try {
+            const r = db.prepare("INSERT INTO skus (code, name, product_group, unit, brand_id, spec) VALUES (?, ?, ?, ?, ?, ?)").run(code, name, b.product_group, String(b.unit).trim(), Number(b.brand_id) || null, b.spec || null);
+            audit(db, { user: req.ctx.user, action: "tao_danh_muc", objectType: "skus", objectCode: code, changes: { name, nhom: b.product_group }, ip: req.ip });
+            res.status(201).json({ ok: true, id: r.lastInsertRowid });
+          } catch (e) {
+            if (/UNIQUE/.test(e.message)) return res.status(409).json({ error: "M\xE3 SKU \u0111\xE3 t\u1ED3n t\u1EA1i.", code: "DUPLICATE_CODE" });
+            throw e;
+          }
+        });
+        app.get("/api/products/skus/:id/boms", need("view"), (req, res) => {
+          const boms = db.prepare(`SELECT b.*, u.full_name AS created_by_name, a.full_name AS approved_by_name FROM boms b JOIN users u ON u.id = b.created_by LEFT JOIN users a ON a.id = b.approved_by WHERE b.sku_id = ? ORDER BY b.version DESC`).all(req.params.id);
+          const items = boms.length ? db.prepare(`SELECT i.*, m.code AS material_code, m.name AS material_name, m.unit, m.unit_price FROM bom_items i JOIN materials m ON m.id = i.material_id WHERE i.bom_id IN (${boms.map((b) => b.id).join(",")})`).all() : [];
+          res.json(boms.map((b) => ({
+            ...b,
+            items: items.filter((i) => i.bom_id === b.id).map((i) => stripSensitive(req.ctx, i)),
+            can_approve: b.status === "nhap" && (can(req.ctx, "approve") || can(req.ctx, "check")) && b.created_by !== req.ctx.user.id
+          })));
+        });
+        app.post("/api/products/boms", need("create"), idempotent((req) => {
+          const b = req.body || {}, sku = db.prepare("SELECT * FROM skus WHERE id = ?").get(b.sku_id);
+          if (!sku) throw new Denied(400, "BAD_SKU", "SKU kh\xF4ng h\u1EE3p l\u1EC7.");
+          const items = Array.isArray(b.items) ? b.items.map((i) => ({ material_id: Number(i.material_id), qty: Number(i.qty_per_unit), loss: Number(i.loss_rate || 0) })) : [];
+          if (!items.length || items.some((i) => !(i.qty > 0) || !(i.loss >= 0) || i.loss > 0.5)) throw new Denied(400, "BAD_ITEMS", "M\u1ED7i d\xF2ng BOM c\u1EA7n l\u01B0\u1EE3ng d\xF9ng > 0 v\xE0 hao h\u1EE5t 0\u201350%.");
+          if (new Set(items.map((i) => i.material_id)).size !== items.length) throw new Denied(400, "DUP_MATERIAL", "M\u1ED9t v\u1EADt t\u01B0 ch\u1EC9 xu\u1EA5t hi\u1EC7n m\u1ED9t d\xF2ng (kh\xF4ng t\xEDnh hao h\u1EE5t hai l\u1EA7n).");
+          for (const i of items) if (!db.prepare("SELECT 1 FROM materials WHERE id = ? AND active = 1").get(i.material_id)) throw new Denied(400, "BAD_MATERIAL", "V\u1EADt t\u01B0 kh\xF4ng h\u1EE3p l\u1EC7.");
+          const version = db.prepare("SELECT COALESCE(MAX(version), 0) + 1 v FROM boms WHERE sku_id = ?").get(sku.id).v;
+          const id = db.prepare("INSERT INTO boms (sku_id, version, note, created_by) VALUES (?, ?, ?, ?)").run(sku.id, version, b.note || null, req.ctx.user.id).lastInsertRowid;
+          for (const i of items) db.prepare("INSERT INTO bom_items (bom_id, material_id, qty_per_unit, loss_rate) VALUES (?, ?, ?, ?)").run(id, i.material_id, i.qty, i.loss);
+          audit(db, { user: req.ctx.user, action: "tao_chung_tu", objectType: "bom", objectCode: `${sku.code} v${version}`, changes: { so_dong: items.length }, ip: req.ip });
+          return { ok: true, id, version };
+        }));
+        app.post("/api/products/boms/:id/approve", need("view"), idempotent((req) => {
+          const b = db.prepare("SELECT b.*, k.code FROM boms b JOIN skus k ON k.id = b.sku_id WHERE b.id = ?").get(req.params.id);
+          if (!b) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng t\xECm th\u1EA5y BOM.");
+          if (!can(req.ctx, "approve") && !can(req.ctx, "check")) throw new Denied(403, "FORBIDDEN", "Kh\xF4ng c\xF3 quy\u1EC1n duy\u1EC7t BOM.");
+          if (b.status !== "nhap") throw new Denied(409, "INVALID_STATE", "BOM \u0111\xE3 \u0111\u01B0\u1EE3c duy\u1EC7t ho\u1EB7c ng\u1EEBng.");
+          if (b.created_by === req.ctx.user.id) throw new Denied(403, "SOD_SELF_APPROVAL", "Ng\u01B0\u1EDDi l\u1EADp BOM kh\xF4ng t\u1EF1 duy\u1EC7t.");
+          db.prepare(`UPDATE boms SET status = 'da_duyet', approved_by = ?, approved_at = ? WHERE id = ?`).run(req.ctx.user.id, (/* @__PURE__ */ new Date()).toISOString(), b.id);
+          audit(db, { user: req.ctx.user, action: "duyet_bom", objectType: "bom", objectCode: `${b.code} v${b.version}`, ip: req.ip });
+          return { ok: true };
+        }));
+      };
+    }
+  });
+
+  // ../kfe/src/routes/production.js
+  var require_production = __commonJS({
+    "../kfe/src/routes/production.js"(exports, module) {
+      "use strict";
+      var { can, ROLE_DEFS } = require_permissions();
+      var { audit } = require_audit();
+      var { Denied } = require_approval();
+      var { balanceOf, nextCode: coreNextCode } = require_stock_core();
+      var C = require_production_core();
+      var yymm = () => C.today().slice(2, 7).replace("-", "");
+      var nextCode = (db, table, prefix) => coreNextCode(db, table, `${prefix}-${yymm()}-`);
+      var num = (v) => v === "" || v == null ? null : Number(v);
+      var isDate = (s) => !s || /^\d{4}-\d{2}-\d{2}$/.test(s);
+      module.exports = function productionRoutes(app, db, { need, idempotent }) {
+        function scope(ctx, a = "o") {
+          const w = [], p = [];
+          if (ctx.workshopId) {
+            w.push(`${a}.workshop_id = ?`);
+            p.push(ctx.workshopId);
+          }
+          if (ctx.ownOnly) {
+            const u = ctx.user.id;
+            w.push(`(${a}.manager_id = ? OR ${a}.id IN (SELECT order_id FROM tasks WHERE assignee_id = ?) OR ${a}.id IN (SELECT order_id FROM production_reports WHERE reported_by = ?) OR ${a}.id IN (SELECT order_id FROM schedules WHERE worker_id = ?))`);
+            p.push(u, u, u, u);
+          }
+          return { sql: w.length ? w.join(" AND ") : "1=1", params: p };
+        }
+        const ORDER_SELECT = `SELECT o.*, k.code AS sku_code, k.name AS sku_name, k.unit, k.product_group, w.code AS workshop_code, b.name AS brand_name,
+      cu.name AS customer_name, m.full_name AS manager_name, bm.version AS bom_version
+    FROM production_orders o JOIN skus k ON k.id = o.sku_id JOIN workshops w ON w.id = o.workshop_id LEFT JOIN brands b ON b.id = o.brand_id
+    LEFT JOIN customers cu ON cu.id = o.customer_id LEFT JOIN users m ON m.id = o.manager_id LEFT JOIN boms bm ON bm.id = o.bom_id`;
+        function loadOrder(ctx, id) {
+          const s = scope(ctx);
+          const o = db.prepare(`${ORDER_SELECT} WHERE o.id = ? AND ${s.sql}`).get(id, ...s.params);
+          if (!o) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng t\xECm th\u1EA5y l\u1EC7nh s\u1EA3n xu\u1EA5t trong ph\u1EA1m vi \u0111\u01B0\u1EE3c c\u1EA5p.");
+          return o;
+        }
+        const decorate = (o, m) => {
+          const d = C.derive(o, m);
+          return { ...o, ...d, status_label: C.STATUS[o.status], tab: C.tabOf(o.status), priority_label: C.PRIORITY[o.priority] || "" };
+        };
+        app.get("/api/production/meta", need("view"), (req, res) => {
+          res.json({
+            statuses: C.STATUS,
+            tabs: Object.fromEntries(Object.entries(C.TABS).map(([k, v]) => [k, v.label])),
+            priorities: C.PRIORITY,
+            stages: db.prepare("SELECT * FROM stages ORDER BY product_group, seq").all(),
+            skus: db.prepare(`SELECT k.id, k.code, k.name, k.unit, k.product_group, k.brand_id,
+          (SELECT id FROM boms WHERE sku_id = k.id AND status = 'da_duyet' ORDER BY version DESC LIMIT 1) AS bom_id FROM skus k WHERE k.active = 1 ORDER BY k.code`).all(),
+            brands: db.prepare("SELECT id, code, name FROM brands WHERE active = 1 ORDER BY name").all(),
+            customers: db.prepare("SELECT id, code, name FROM customers WHERE active = 1 AND is_oem = 1 ORDER BY name").all(),
+            managers: db.prepare(`SELECT DISTINCT u.id, u.full_name FROM users u JOIN user_roles r ON r.user_id = u.id WHERE u.active = 1 AND r.role IN ('quan_ly_xuong','truong_phong','giam_doc') ORDER BY u.full_name`).all()
+          });
+        });
+        function listOrders(ctx, q) {
+          const s = scope(ctx), w = [s.sql], p = [...s.params];
+          const text = String(q.q || "").trim();
+          if (text) {
+            w.push("(o.code LIKE ? OR k.code LIKE ? OR k.name LIKE ?)");
+            p.push(`%${text}%`, `%${text}%`, `%${text}%`);
+          }
+          if (q.workshop) {
+            w.push("w.code = ?");
+            p.push(q.workshop);
+          }
+          if (q.brand) {
+            w.push("o.brand_id = ?");
+            p.push(Number(q.brand));
+          }
+          if (q.priority) {
+            w.push("o.priority = ?");
+            p.push(Number(q.priority));
+          }
+          if (q.manager) {
+            w.push("o.manager_id = ?");
+            p.push(Number(q.manager));
+          }
+          if (q.type) {
+            w.push("o.order_type = ?");
+            p.push(q.type);
+          }
+          if (q.status) {
+            w.push("o.status = ?");
+            p.push(q.status);
+          }
+          if (q.due === "qua_han") {
+            w.push(`o.due_date < ? AND o.status NOT IN ('hoan_thanh','da_dong','huy')`);
+            p.push(C.today());
+          }
+          if (q.due === "7_ngay") {
+            w.push("o.due_date BETWEEN ? AND ?");
+            p.push(C.today(), new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10));
+          }
+          const rows = db.prepare(`${ORDER_SELECT} WHERE ${w.join(" AND ")}`).all(...p);
+          const mm = C.metricsMap(db, rows.map((r) => r.id));
+          return rows.map((o) => decorate(o, mm[o.id]));
+        }
+        const SORTS = {
+          due: (a, b) => (a.due_date || "9999").localeCompare(b.due_date || "9999") || a.code.localeCompare(b.code),
+          code: (a, b) => a.code.localeCompare(b.code),
+          progress: (a, b) => (a.progress ?? -1) - (b.progress ?? -1) || a.code.localeCompare(b.code),
+          default: (a, b) => (a.risk === "qua_han" ? 0 : a.risk === "nguy_co" ? 1 : 2) - (b.risk === "qua_han" ? 0 : b.risk === "nguy_co" ? 1 : 2) || a.priority - b.priority || (a.due_date || "9999").localeCompare(b.due_date || "9999") || a.code.localeCompare(b.code)
+        };
+        app.get("/api/production/orders", need("view"), (req, res) => {
+          const base = listOrders(req.ctx, req.query);
+          const tab = req.query.tab || "";
+          const rows = base.filter((o) => !tab || o.tab === tab).sort(SORTS[req.query.sort] || SORTS.default);
+          const pageSize = [10, 20, 50, 100].includes(Number(req.query.pageSize)) ? Number(req.query.pageSize) : 20;
+          const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+          const page = Math.min(Math.max(Number(req.query.page) || 1, 1), pages);
+          const tabs = Object.fromEntries(Object.keys(C.TABS).map((k) => [k, base.filter((o) => o.tab === k).length]));
+          res.json({
+            kpi: { total: base.length, ...tabs, qua_han: base.filter((o) => o.risk === "qua_han").length, nguy_co: base.filter((o) => o.risk === "nguy_co").length },
+            tabs,
+            tabLabels: Object.fromEntries(Object.entries(C.TABS).map(([k, v]) => [k, v.label])),
+            total: rows.length,
+            page,
+            pages,
+            pageSize,
+            items: rows.slice((page - 1) * pageSize, page * pageSize)
+          });
+        });
+        app.get("/api/production/orders/export.csv", need("export"), (req, res) => {
+          const rows = listOrders(req.ctx, req.query).filter((o) => !req.query.tab || o.tab === req.query.tab).sort(SORTS.default);
+          const cols = [
+            ["code", "M\xE3 l\u1EC7nh"],
+            ["sku_code", "SKU"],
+            ["sku_name", "S\u1EA3n ph\u1EA9m"],
+            ["workshop_code", "X\u01B0\u1EDFng"],
+            ["unit", "\u0110VT"],
+            ["plan_qty", "K\u1EBF ho\u1EA1ch"],
+            ["qc_pass", "\u0110\u1EA1t QC"],
+            ["imported", "\u0110\xE3 nh\u1EADp kho"],
+            ["missing_qc", "C\xF2n thi\u1EBFu \u0111\u1EA1t QC"],
+            ["waiting_import", "C\xF2n ch\u1EDD nh\u1EADp kho"],
+            ["progress", "Ti\u1EBFn \u0111\u1ED9 %"],
+            ["due_date", "H\u1EA1n ho\xE0n th\xE0nh"],
+            ["manager_name", "Ph\u1EE5 tr\xE1ch"],
+            ["status_label", "Tr\u1EA1ng th\xE1i"]
+          ];
+          const esc = (v) => v == null ? "" : `"${String(v).replace(/"/g, '""')}"`;
+          audit(db, { user: req.ctx.user, action: "xuat_bao_cao", objectType: "production_orders", objectCode: `${rows.length} d\xF2ng`, changes: { filter: req.query }, ip: req.ip });
+          res.type("text/csv").attachment("lenh-san-xuat.csv").send("\uFEFF" + cols.map((c) => c[1]).join(",") + "\n" + rows.map((r) => cols.map((c) => esc(r[c[0]])).join(",")).join("\n"));
+        });
+        app.get("/api/production/orders/:id", need("view"), (req, res) => {
+          let o;
+          try {
+            o = loadOrder(req.ctx, req.params.id);
+          } catch (e) {
+            return res.status(e.status).json({ error: e.message });
+          }
+          const d = decorate(o, C.metricsMap(db, [o.id])[o.id]);
+          const issued = C.materialIssued(db, o.id);
+          const materials = C.materialNeeds(db, o).map((n) => ({ ...n, received: (issued[n.material_id] || {}).received || 0, pending: (issued[n.material_id] || {}).pending || 0, open_diff: (issued[n.material_id] || {}).open_diff || 0 }));
+          res.json({
+            order: d,
+            materials,
+            requests: db.prepare(`SELECT q.*, u.full_name AS created_by_name FROM material_requests q JOIN users u ON u.id = q.created_by WHERE q.order_id = ? ORDER BY q.id DESC`).all(o.id),
+            reports: db.prepare(`SELECT r.*, s.name AS stage_name, s.is_final, u.full_name AS reported_by_name FROM production_reports r LEFT JOIN stages s ON s.id = r.stage_id JOIN users u ON u.id = r.reported_by WHERE r.order_id = ? ORDER BY r.id DESC`).all(o.id),
+            receipts: db.prepare(`SELECT f.*, u.full_name AS requested_by_name FROM fg_receipts f JOIN users u ON u.id = f.requested_by WHERE f.order_id = ? ORDER BY f.id DESC`).all(o.id),
+            tasks: db.prepare(`SELECT t.*, s.name AS stage_name, u.full_name AS assignee_name FROM tasks t LEFT JOIN stages s ON s.id = t.stage_id JOIN users u ON u.id = t.assignee_id WHERE t.order_id = ? ORDER BY t.id DESC`).all(o.id),
+            schedules: db.prepare(`SELECT sc.*, u.full_name AS worker_name FROM schedules sc LEFT JOIN users u ON u.id = sc.worker_id WHERE sc.order_id = ? ORDER BY sc.work_date, sc.shift`).all(o.id),
+            settlement: db.prepare("SELECT * FROM order_settlements WHERE order_id = ? ORDER BY id DESC LIMIT 1").get(o.id) || null,
+            history: db.prepare(`SELECT at, username, action, changes, reason FROM audit_log WHERE object_type = 'production_order' AND object_code = ? ORDER BY id DESC LIMIT 50`).all(o.code),
+            actions: allowedActions(req.ctx, o, d)
+          });
+        });
+        function createOrder(ctx, b, ip) {
+          const sku = db.prepare("SELECT * FROM skus WHERE id = ? AND active = 1").get(b.sku_id);
+          if (!sku) throw new Denied(400, "BAD_SKU", "SKU kh\xF4ng t\u1ED3n t\u1EA1i ho\u1EB7c \u0111\xE3 ng\u1EEBng.");
+          const ws = Number(b.workshop_id) || ctx.workshopId;
+          if (!ws || ctx.workshopId && ws !== ctx.workshopId) throw new Denied(403, "OUT_OF_SCOPE", "X\u01B0\u1EDFng ngo\xE0i ph\u1EA1m vi \u0111\u01B0\u1EE3c c\u1EA5p.");
+          const plan = Number(b.plan_qty);
+          if (!(plan > 0)) throw new Denied(400, "BAD_QTY", "S\u1ED1 l\u01B0\u1EE3ng k\u1EBF ho\u1EA1ch ph\u1EA3i l\u1EDBn h\u01A1n 0.");
+          if (!isDate(b.start_date) || !isDate(b.due_date) || b.start_date && b.due_date && b.due_date < b.start_date) throw new Denied(400, "BAD_DATE", "Ng\xE0y b\u1EAFt \u0111\u1EA7u/h\u1EA1n kh\xF4ng h\u1EE3p l\u1EC7.");
+          const bom = db.prepare(`SELECT id FROM boms WHERE sku_id = ? AND status = 'da_duyet' ORDER BY version DESC LIMIT 1`).get(sku.id);
+          if (!bom) throw new Denied(400, "NO_BOM", "SKU ch\u01B0a c\xF3 BOM \u0111\u01B0\u1EE3c duy\u1EC7t. Ch\u1EC9 d\xF9ng quy chu\u1EA9n \u0111\xE3 duy\u1EC7t.");
+          const type = b.order_type === "oem" ? "oem" : "noi_bo";
+          if (type === "oem" && !b.customer_id) throw new Denied(400, "NO_CUSTOMER", "L\u1EC7nh OEM ph\u1EA3i g\u1EAFn kh\xE1ch h\xE0ng OEM.");
+          const code = nextCode(db, "production_orders", "LSX");
+          const r = db.prepare(`INSERT INTO production_orders (code, sku_id, workshop_id, brand_id, order_type, customer_id, contract_code, bom_id, plan_line_id, plan_qty, start_date, due_date, priority, manager_id, status, note, created_by, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'nhap', ?, ?, ?)`).run(
+            code,
+            sku.id,
+            ws,
+            sku.brand_id,
+            type,
+            type === "oem" ? Number(b.customer_id) : null,
+            b.contract_code || null,
+            bom.id,
+            b.plan_line_id || null,
+            plan,
+            b.start_date || null,
+            b.due_date || null,
+            [1, 2, 3].includes(Number(b.priority)) ? Number(b.priority) : 2,
+            Number(b.manager_id) || ctx.user.id,
+            b.note || null,
+            ctx.user.id,
+            C.nowIso()
+          );
+          audit(db, { user: ctx.user, action: "tao_chung_tu", objectType: "production_order", objectCode: code, changes: { sku: sku.code, ke_hoach: plan, han: b.due_date || null }, ip });
+          return { id: r.lastInsertRowid, code };
+        }
+        app.post("/api/production/orders", need("submit"), idempotent((req) => ({ ok: true, ...createOrder(req.ctx, req.body || {}, req.ip) })));
+        app.patch("/api/production/orders/:id", need("edit_draft"), (req, res) => {
+          let o;
+          try {
+            o = loadOrder(req.ctx, req.params.id);
+          } catch (e) {
+            return res.status(e.status).json({ error: e.message });
+          }
+          if (o.status !== "nhap") return res.status(409).json({ error: "Ch\u1EC9 s\u1EEDa \u0111\u01B0\u1EE3c l\u1EC7nh nh\xE1p. L\u1EC7nh \u0111\xE3 g\u1EEDi ph\u1EA3i \u0111i\u1EC1u ch\u1EC9nh c\xF3 l\xFD do v\xE0 ph\xEA duy\u1EC7t.", code: "INVALID_STATE" });
+          const b = req.body || {}, v = {};
+          if (b.plan_qty != null) {
+            if (!(Number(b.plan_qty) > 0)) return res.status(400).json({ error: "S\u1ED1 l\u01B0\u1EE3ng k\u1EBF ho\u1EA1ch ph\u1EA3i l\u1EDBn h\u01A1n 0." });
+            v.plan_qty = Number(b.plan_qty);
+          }
+          for (const f of ["start_date", "due_date"]) if (f in b) {
+            if (!isDate(b[f])) return res.status(400).json({ error: "Ng\xE0y kh\xF4ng h\u1EE3p l\u1EC7." });
+            v[f] = b[f] || null;
+          }
+          if ("priority" in b) v.priority = [1, 2, 3].includes(Number(b.priority)) ? Number(b.priority) : 2;
+          if ("manager_id" in b) v.manager_id = Number(b.manager_id) || null;
+          if ("note" in b) v.note = b.note || null;
+          const cols = Object.keys(v);
+          if (cols.length) db.prepare(`UPDATE production_orders SET ${cols.map((c) => c + " = ?").join(", ")} WHERE id = ?`).run(...cols.map((c) => v[c]), o.id);
+          audit(db, { user: req.ctx.user, action: "chinh_sua", objectType: "production_order", objectCode: o.code, changes: Object.fromEntries(cols.map((c) => [c, [o[c], v[c]]])), ip: req.ip });
+          res.json({ ok: true });
+        });
+        function blockersToClose(o) {
+          const b = [];
+          if (db.prepare(`SELECT 1 FROM material_requests WHERE order_id = ? AND status IN ('cho_kho','dang_ban_giao')`).get(o.id)) b.push("C\xF2n y\xEAu c\u1EA7u c\u1EA5p v\u1EADt t\u01B0 ch\u01B0a giao/nh\u1EADn xong");
+          if (db.prepare(`SELECT 1 FROM stock_moves WHERE order_id = ? AND discrepancy_status = 'cho_xu_ly'`).get(o.id)) b.push("C\xF2n ch\xEAnh l\u1EC7ch v\u1EADt t\u01B0 ch\u01B0a x\u1EED l\xFD");
+          if (db.prepare(`SELECT 1 FROM production_reports WHERE order_id = ? AND status = 'cho_nghiem_thu'`).get(o.id)) b.push("C\xF2n b\xE1o c\xE1o s\u1EA3n l\u01B0\u1EE3ng ch\u01B0a QC/nghi\u1EC7m thu");
+          if (db.prepare(`SELECT 1 FROM fg_receipts WHERE order_id = ? AND status = 'cho_kho_xac_nhan'`).get(o.id)) b.push("C\xF2n y\xEAu c\u1EA7u nh\u1EADp th\xE0nh ph\u1EA9m ch\u1EDD kho x\xE1c nh\u1EADn");
+          return b;
+        }
+        function allowedActions(ctx, o, d) {
+          const a = [], mine = o.created_by === ctx.user.id;
+          if (o.status === "nhap" && can(ctx, "submit")) a.push("submit");
+          if (o.status === "cho_duyet" && can(ctx, "approve") && !mine) a.push("approve", "reject");
+          if (["nhap", "cho_duyet", "cho_vat_tu"].includes(o.status) && can(ctx, "submit")) a.push("cancel");
+          if (["cho_vat_tu", "da_cap_vat_tu", "dang_san_xuat"].includes(o.status) && can(ctx, "submit")) a.push("request_material");
+          if (["da_cap_vat_tu", "dang_san_xuat"].includes(o.status) && can(ctx, "submit")) a.push("assign");
+          if (["da_cap_vat_tu", "dang_san_xuat"].includes(o.status) && can(ctx, "create")) a.push("report");
+          if (o.status === "dang_san_xuat" && can(ctx, "submit")) a.push("send_qc", "pause");
+          if (o.status === "tam_dung" && can(ctx, "submit")) a.push("resume");
+          if (["dang_san_xuat", "cho_qc", "cho_nhap_kho"].includes(o.status) && d.can_request_import > 0 && can(ctx, "submit")) a.push("request_import");
+          if (o.status === "cho_quyet_toan" && can(ctx, "submit")) a.push("settle");
+          if (o.status === "hoan_thanh" && (can(ctx, "submit") || can(ctx, "approve"))) a.push("close");
+          return a;
+        }
+        function doAction(ctx, id, action, b, ip) {
+          const o = loadOrder(ctx, id), mine = o.created_by === ctx.user.id, reason = String(b.reason || "").trim();
+          const need2 = (act) => {
+            if (!can(ctx, act)) throw new Denied(403, "FORBIDDEN", "Vai tr\xF2 hi\u1EC7n t\u1EA1i kh\xF4ng c\xF3 quy\u1EC1n th\u1EF1c hi\u1EC7n thao t\xE1c n\xE0y.");
+          };
+          const from = (...st) => {
+            if (!st.includes(o.status)) throw new Denied(409, "INVALID_STATE", `L\u1EC7nh ${o.code} \u0111ang \u1EDF tr\u1EA1ng th\xE1i "${C.STATUS[o.status]}", kh\xF4ng th\u1EF1c hi\u1EC7n \u0111\u01B0\u1EE3c.`);
+          };
+          switch (action) {
+            case "submit":
+              need2("submit");
+              from("nhap");
+              C.setStatus(db, o, "cho_duyet", ctx.user);
+              break;
+            case "approve":
+              need2("approve");
+              from("cho_duyet");
+              if (mine) throw new Denied(403, "SOD_SELF_APPROVAL", "Ng\u01B0\u1EDDi duy\u1EC7t l\u1EC7nh ph\u1EA3i kh\xE1c ng\u01B0\u1EDDi l\u1EADp l\u1EC7nh, k\u1EC3 c\u1EA3 khi ki\xEAm nhi\u1EC7m.");
+              db.prepare("UPDATE production_orders SET approved_by = ? WHERE id = ?").run(ctx.user.id, o.id);
+              C.setStatus(db, o, "cho_vat_tu", ctx.user, "Duy\u1EC7t l\u1EC7nh");
+              break;
+            case "reject":
+              need2("approve");
+              from("cho_duyet");
+              if (mine) throw new Denied(403, "SOD_SELF_APPROVAL", "Ng\u01B0\u1EDDi l\u1EADp kh\xF4ng t\u1EF1 x\u1EED l\xFD duy\u1EC7t l\u1EC7nh c\u1EE7a m\xECnh.");
+              if (!reason) throw new Denied(400, "REASON_REQUIRED", "T\u1EEB ch\u1ED1i ph\u1EA3i c\xF3 l\xFD do.");
+              C.setStatus(db, o, "nhap", ctx.user, reason);
+              break;
+            case "pause":
+              need2("submit");
+              from("dang_san_xuat");
+              if (!reason) throw new Denied(400, "REASON_REQUIRED", "T\u1EA1m d\u1EEBng ph\u1EA3i c\xF3 l\xFD do.");
+              C.setStatus(db, o, "tam_dung", ctx.user, reason);
+              break;
+            case "resume":
+              need2("submit");
+              from("tam_dung");
+              C.setStatus(db, o, "dang_san_xuat", ctx.user, reason || "Ti\u1EBFp t\u1EE5c s\u1EA3n xu\u1EA5t");
+              C.advance(db, o.id, ctx.user);
+              break;
+            case "send_qc":
+              need2("submit");
+              from("dang_san_xuat");
+              C.setStatus(db, o, "cho_qc", ctx.user, "Ho\xE0n t\u1EA5t s\u1EA3n xu\u1EA5t, ch\u1EDD QC");
+              C.advance(db, o.id, ctx.user);
+              break;
+            case "cancel": {
+              need2("submit");
+              from("nhap", "cho_duyet", "cho_vat_tu");
+              if (!reason) throw new Denied(400, "REASON_REQUIRED", "H\u1EE7y l\u1EC7nh ph\u1EA3i c\xF3 l\xFD do.");
+              if (db.prepare(`SELECT 1 FROM stock_moves WHERE order_id = ? AND status IN ('cho_ky_nhan','da_ky_nhan','nhan_thieu')`).get(o.id)) throw new Denied(409, "HAS_MATERIAL", "L\u1EC7nh \u0111\xE3 giao v\u1EADt t\u01B0, kh\xF4ng h\u1EE7y \u0111\u01B0\u1EE3c; ph\u1EA3i tr\u1EA3 v\u1EADt t\u01B0 v\xE0 quy\u1EBFt to\xE1n.");
+              db.prepare(`UPDATE material_requests SET status = 'huy' WHERE order_id = ? AND status = 'cho_kho'`).run(o.id);
+              C.setStatus(db, o, "huy", ctx.user, reason);
+              break;
+            }
+            case "close": {
+              from("hoan_thanh");
+              if (!can(ctx, "submit") && !can(ctx, "approve")) throw new Denied(403, "FORBIDDEN", "Kh\xF4ng c\xF3 quy\u1EC1n \u0111\xF3ng l\u1EC7nh.");
+              const bl = blockersToClose(o), ex = String(b.exception_reason || "").trim();
+              if (bl.length) {
+                if (!ex) throw new Denied(409, "CANNOT_CLOSE", "Ch\u01B0a \u0111\xF3ng \u0111\u01B0\u1EE3c l\u1EC7nh: " + bl.join("; ") + ".");
+                if (!can(ctx, "approve") || mine) throw new Denied(403, "EXCEPTION_NOT_ALLOWED", "Ngo\u1EA1i l\u1EC7 \u0111\xF3ng l\u1EC7nh ph\u1EA3i do ng\u01B0\u1EDDi c\xF3 quy\u1EC1n duy\u1EC7t, kh\xE1c ng\u01B0\u1EDDi l\u1EADp l\u1EC7nh.");
+                audit(db, { user: ctx.user, action: "duyet_ngoai_le", objectType: "production_order", objectCode: o.code, changes: { ton_tai: bl }, reason: ex, ip });
+              }
+              db.prepare("UPDATE production_orders SET closed_at = ?, close_note = ? WHERE id = ?").run(C.nowIso(), ex || null, o.id);
+              C.setStatus(db, o, "da_dong", ctx.user, ex || "\u0110\xF3ng l\u1EC7nh");
+              break;
+            }
+            default:
+              throw new Denied(400, "BAD_ACTION", "Thao t\xE1c kh\xF4ng h\u1EE3p l\u1EC7.");
+          }
+          return { ok: true, status: o.status };
+        }
+        app.post("/api/production/orders/:id/action", need("view"), idempotent((req) => doAction(req.ctx, req.params.id, (req.body || {}).action, req.body || {}, req.ip)));
+        app.post("/api/production/orders/bulk", need("view"), idempotent((req) => {
+          const b = req.body || {}, ids = Array.isArray(b.ids) ? b.ids.slice(0, 200) : [];
+          const results = [];
+          for (const id of ids) {
+            const sp = "bulk_" + Number(id);
+            db.exec(`SAVEPOINT ${sp}`);
+            try {
+              let r;
+              if (b.action === "request_material") r = createRequest(req.ctx, { order_id: id }, req.ip);
+              else if (b.action === "request_import") {
+                const o = loadOrder(req.ctx, id);
+                r = createReceipt(req.ctx, { order_id: id, qty: C.orderMetrics(db, o).can_request_import }, req.ip);
+              } else r = doAction(req.ctx, id, b.action, b, req.ip);
+              db.exec(`RELEASE ${sp}`);
+              results.push({ id, ok: true, ...r });
+            } catch (e) {
+              db.exec(`ROLLBACK TO ${sp}`);
+              db.exec(`RELEASE ${sp}`);
+              if (!(e instanceof Denied)) throw e;
+              results.push({ id, ok: false, error: e.message, code: e.code });
+            }
+          }
+          return { ok: true, done: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length, results };
+        }));
+        app.get("/api/production/plans", need("view"), (req, res) => {
+          const plans = db.prepare(`SELECT p.*, u.full_name AS created_by_name FROM production_plans p JOIN users u ON u.id = p.created_by ORDER BY p.id DESC`).all();
+          const lines = db.prepare(`SELECT l.*, k.code AS sku_code, k.name AS sku_name, k.unit, w.code AS workshop_code, o.code AS order_code FROM plan_lines l JOIN skus k ON k.id = l.sku_id
+      JOIN workshops w ON w.id = l.workshop_id LEFT JOIN production_orders o ON o.id = l.order_id WHERE ${req.ctx.workshopId ? "l.workshop_id = ?" : "1=1"} ORDER BY l.id`).all(...req.ctx.workshopId ? [req.ctx.workshopId] : []);
+          res.json(plans.map((p) => ({ ...p, lines: lines.filter((l) => l.plan_id === p.id) })).filter((p) => p.lines.length || !req.ctx.workshopId));
+        });
+        function availability(skuId) {
+          const fg = db.prepare(`SELECT COALESCE(SUM(f.received_qty), 0) v FROM fg_receipts f JOIN production_orders o ON o.id = f.order_id WHERE o.sku_id = ? AND f.status IN ('da_nhap','nhap_thieu') AND o.order_type = 'noi_bo'`).get(skuId).v;
+          const open = db.prepare(`SELECT * FROM production_orders WHERE sku_id = ? AND status NOT IN ('hoan_thanh','da_dong','huy')`).all(skuId);
+          const mm = C.metricsMap(db, open.map((o) => o.id));
+          const wip = open.reduce((a, o) => a + Math.max(0, o.plan_qty - mm[o.id].qc_pass), 0);
+          return { available: fg, wip };
+        }
+        app.post("/api/production/plans", need("submit"), idempotent((req) => {
+          const b = req.body || {}, lines = Array.isArray(b.lines) ? b.lines : [];
+          if (!/^\d{4}-\d{2}$/.test(b.period || "")) throw new Denied(400, "BAD_PERIOD", "K\u1EF3 k\u1EBF ho\u1EA1ch d\u1EA1ng YYYY-MM.");
+          if (!lines.length) throw new Denied(400, "NO_LINES", "K\u1EBF ho\u1EA1ch ph\u1EA3i c\xF3 \xEDt nh\u1EA5t m\u1ED9t d\xF2ng.");
+          const code = nextCode(db, "production_plans", "KH");
+          const pid = db.prepare(`INSERT INTO production_plans (code, period, note, created_by, created_at) VALUES (?, ?, ?, ?, ?)`).run(code, b.period, b.note || null, req.ctx.user.id, C.nowIso()).lastInsertRowid;
+          for (const l of lines) {
+            const sku = db.prepare("SELECT * FROM skus WHERE id = ?").get(l.sku_id);
+            if (!sku) throw new Denied(400, "BAD_SKU", "SKU kh\xF4ng h\u1EE3p l\u1EC7.");
+            if (!sku.active) throw new Denied(400, "SKU_STOPPED", `SKU ${sku.code} \u0111\xE3 ng\u1EEBng, kh\xF4ng \u0111\u1EC1 xu\u1EA5t s\u1EA3n xu\u1EA5t.`);
+            const ws = Number(l.workshop_id) || req.ctx.workshopId;
+            if (!ws || req.ctx.workshopId && ws !== req.ctx.workshopId) throw new Denied(403, "OUT_OF_SCOPE", "X\u01B0\u1EDFng ngo\xE0i ph\u1EA1m vi.");
+            const demand = Number(l.demand_qty);
+            if (!(demand > 0)) throw new Denied(400, "BAD_QTY", "Nhu c\u1EA7u ph\u1EA3i l\u1EDBn h\u01A1n 0.");
+            const av = availability(sku.id);
+            db.prepare(`INSERT INTO plan_lines (plan_id, sku_id, workshop_id, demand_qty, available_qty, wip_qty, need_qty, due_date, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(pid, sku.id, ws, demand, av.available, av.wip, Math.max(0, demand - av.available - av.wip), l.due_date || null, l.source || "\u0110\u01A1n h\xE0ng");
+          }
+          audit(db, { user: req.ctx.user, action: "tao_chung_tu", objectType: "production_plan", objectCode: code, changes: { ky: b.period, so_dong: lines.length }, ip: req.ip });
+          return { ok: true, code, id: pid };
+        }));
+        app.post("/api/production/plans/:id/:action", need("view"), idempotent((req) => {
+          if (!["submit", "approve", "reject", "generate"].includes(req.params.action)) throw new Denied(404, "NOT_FOUND", "Thao t\xE1c kh\xF4ng h\u1EE3p l\u1EC7.");
+          const p = db.prepare("SELECT * FROM production_plans WHERE id = ?").get(req.params.id);
+          if (!p) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng t\xECm th\u1EA5y k\u1EBF ho\u1EA1ch.");
+          const act = req.params.action, ctx = req.ctx, reason = String((req.body || {}).reason || "").trim();
+          const set = (s, why) => {
+            db.prepare("UPDATE production_plans SET status = ? WHERE id = ?").run(s, p.id);
+            audit(db, { user: ctx.user, action: "chuyen_trang_thai", objectType: "production_plan", objectCode: p.code, changes: { tu: p.status, sang: s }, reason: why || null, ip: req.ip });
+          };
+          if (act === "submit") {
+            if (!can(ctx, "submit")) throw new Denied(403, "FORBIDDEN", "Kh\xF4ng c\xF3 quy\u1EC1n g\u1EEDi duy\u1EC7t.");
+            if (p.status !== "nhap") throw new Denied(409, "INVALID_STATE", "Ch\u1EC9 g\u1EEDi duy\u1EC7t k\u1EBF ho\u1EA1ch nh\xE1p.");
+            set("cho_duyet");
+            return { ok: true };
+          }
+          if (act === "approve" || act === "reject") {
+            if (!can(ctx, "approve")) throw new Denied(403, "FORBIDDEN", "Kh\xF4ng c\xF3 quy\u1EC1n duy\u1EC7t k\u1EBF ho\u1EA1ch.");
+            if (p.status !== "cho_duyet") throw new Denied(409, "INVALID_STATE", "K\u1EBF ho\u1EA1ch kh\xF4ng \u1EDF tr\u1EA1ng th\xE1i ch\u1EDD duy\u1EC7t.");
+            if (p.created_by === ctx.user.id) throw new Denied(403, "SOD_SELF_APPROVAL", "Ng\u01B0\u1EDDi duy\u1EC7t k\u1EBF ho\u1EA1ch ph\u1EA3i kh\xE1c ng\u01B0\u1EDDi l\u1EADp.");
+            if (act === "reject" && !reason) throw new Denied(400, "REASON_REQUIRED", "T\u1EEB ch\u1ED1i ph\u1EA3i c\xF3 l\xFD do.");
+            db.prepare("UPDATE production_plans SET approved_by = ? WHERE id = ?").run(act === "approve" ? ctx.user.id : null, p.id);
+            set(act === "approve" ? "da_duyet" : "nhap", reason);
+            return { ok: true };
+          }
+          if (!can(ctx, "submit")) throw new Denied(403, "FORBIDDEN", "Kh\xF4ng c\xF3 quy\u1EC1n l\u1EADp l\u1EC7nh.");
+          if (p.status !== "da_duyet") throw new Denied(409, "INVALID_STATE", "Ch\u1EC9 l\u1EADp l\u1EC7nh t\u1EEB k\u1EBF ho\u1EA1ch \u0111\xE3 duy\u1EC7t.");
+          const made = [], skipped = [];
+          for (const l of db.prepare("SELECT * FROM plan_lines WHERE plan_id = ? AND order_id IS NULL AND need_qty > 0").all(p.id)) {
+            if (ctx.workshopId && l.workshop_id !== ctx.workshopId) continue;
+            try {
+              const r = createOrder(ctx, { sku_id: l.sku_id, workshop_id: l.workshop_id, plan_qty: l.need_qty, due_date: l.due_date, plan_line_id: l.id }, req.ip);
+              db.prepare("UPDATE plan_lines SET order_id = ? WHERE id = ?").run(r.id, l.id);
+              made.push(r.code);
+            } catch (e) {
+              if (!(e instanceof Denied)) throw e;
+              skipped.push(e.message);
+            }
+          }
+          return { ok: true, made, skipped };
+        }));
+        app.get("/api/production/schedules", need("view"), (req, res) => {
+          const s = scope(req.ctx);
+          const from = req.query.from || C.today(), to = req.query.to || new Date(Date.now() + 13 * 864e5).toISOString().slice(0, 10);
+          const rows = db.prepare(`SELECT sc.*, o.code AS order_code, o.workshop_id, k.name AS sku_name, u.full_name AS worker_name FROM schedules sc JOIN production_orders o ON o.id = sc.order_id
+      JOIN skus k ON k.id = o.sku_id LEFT JOIN users u ON u.id = sc.worker_id WHERE sc.work_date BETWEEN ? AND ? AND ${s.sql} ORDER BY sc.work_date, sc.shift, o.code`).all(from, to, ...s.params);
+          const key = (r, f) => `${r.work_date}|${r.shift}|${f}:${f === "w" ? r.worker_id : (r.machine || "").toLowerCase()}`;
+          const cnt = {};
+          for (const r of rows) {
+            if (r.worker_id) cnt[key(r, "w")] = (cnt[key(r, "w")] || 0) + 1;
+            if (r.machine) cnt[key(r, "m")] = (cnt[key(r, "m")] || 0) + 1;
+          }
+          res.json({ from, to, items: rows.map((r) => ({ ...r, conflicts: [r.worker_id && cnt[key(r, "w")] > 1 ? "Tr\xF9ng ng\u01B0\u1EDDi c\xF9ng ca" : null, r.machine && cnt[key(r, "m")] > 1 ? "Tr\xF9ng m\xE1y c\xF9ng ca" : null].filter(Boolean) })) });
+        });
+        app.post("/api/production/schedules", need("submit"), idempotent((req) => {
+          const b = req.body || {}, o = loadOrder(req.ctx, b.order_id);
+          if (C.DONE.includes(o.status)) throw new Denied(409, "INVALID_STATE", "L\u1EC7nh \u0111\xE3 k\u1EBFt th\xFAc.");
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(b.work_date || "") || !["Ca 1", "Ca 2", "Ca 3", "H\xE0nh ch\xEDnh"].includes(b.shift)) throw new Denied(400, "BAD_INPUT", "Ng\xE0y ho\u1EB7c ca kh\xF4ng h\u1EE3p l\u1EC7.");
+          const r = db.prepare("INSERT INTO schedules (order_id, work_date, shift, machine, worker_id, planned_qty, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)").run(o.id, b.work_date, b.shift, b.machine || null, Number(b.worker_id) || null, num(b.planned_qty), req.ctx.user.id);
+          audit(db, { user: req.ctx.user, action: "xep_lich", objectType: "production_order", objectCode: o.code, changes: { ngay: b.work_date, ca: b.shift, may: b.machine || null, nguoi: b.worker_id || null }, ip: req.ip });
+          return { ok: true, id: r.lastInsertRowid };
+        }));
+        function createRequest(ctx, b, ip) {
+          if (!can(ctx, "submit")) throw new Denied(403, "FORBIDDEN", "Kh\xF4ng c\xF3 quy\u1EC1n l\u1EADp y\xEAu c\u1EA7u c\u1EA5p v\u1EADt t\u01B0.");
+          const o = loadOrder(ctx, b.order_id);
+          if (!["cho_vat_tu", "da_cap_vat_tu", "dang_san_xuat"].includes(o.status)) throw new Denied(409, "INVALID_STATE", `L\u1EC7nh ${o.code} ch\u01B0a \u0111\u01B0\u1EE3c duy\u1EC7t ho\u1EB7c \u0111\xE3 k\u1EBFt th\xFAc.`);
+          const wh = Number(b.warehouse_id) || (db.prepare("SELECT warehouse_id FROM workshops WHERE id = ?").get(o.workshop_id) || {}).warehouse_id;
+          if (!wh) throw new Denied(400, "NO_WAREHOUSE", "X\u01B0\u1EDFng ch\u01B0a g\u1EAFn kho c\u1EA5p v\u1EADt t\u01B0.");
+          let lines = Array.isArray(b.lines) && b.lines.length ? b.lines.map((l) => ({ material_id: Number(l.material_id), qty: Number(l.qty) })) : null;
+          if (!lines) {
+            const issued = C.materialIssued(db, o.id);
+            lines = C.materialNeeds(db, o).map((n) => ({ material_id: n.material_id, qty: Math.max(0, n.need - ((issued[n.material_id] || {}).received || 0) - ((issued[n.material_id] || {}).pending || 0)) })).filter((l) => l.qty > 0);
+          }
+          lines = lines.filter((l) => l.qty > 0);
+          if (!lines.length) throw new Denied(409, "NOTHING_TO_REQUEST", `L\u1EC7nh ${o.code} \u0111\xE3 \u0111\u1EE7 v\u1EADt t\u01B0 theo \u0111\u1ECBnh m\u1EE9c.`);
+          const code = nextCode(db, "material_requests", "YCVT");
+          const rid = db.prepare("INSERT INTO material_requests (code, order_id, warehouse_id, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(code, o.id, wh, b.note || null, ctx.user.id, C.nowIso()).lastInsertRowid;
+          for (const l of lines) db.prepare("INSERT INTO material_request_lines (request_id, material_id, requested_qty) VALUES (?, ?, ?)").run(rid, l.material_id, l.qty);
+          audit(db, { user: ctx.user, action: "tao_chung_tu", objectType: "material_request", objectCode: code, changes: { lenh: o.code, so_dong: lines.length }, ip });
+          return { request_id: rid, code };
+        }
+        app.post("/api/production/material-requests", need("submit"), idempotent((req) => ({ ok: true, ...createRequest(req.ctx, req.body || {}, req.ip) })));
+        app.get("/api/production/material-requests", need("view"), (req, res) => {
+          const s = scope(req.ctx);
+          const own = req.ctx.ownOnly ? ` OR q.created_by = ${Number(req.ctx.user.id)}` : "";
+          const rows = db.prepare(`SELECT q.*, o.code AS order_code, k.name AS sku_name, w.code AS warehouse_code, u.full_name AS created_by_name FROM material_requests q
+      JOIN production_orders o ON o.id = q.order_id JOIN skus k ON k.id = o.sku_id JOIN warehouses w ON w.id = q.warehouse_id JOIN users u ON u.id = q.created_by
+      WHERE (${s.sql}${own}) ORDER BY q.id DESC LIMIT 300`).all(...s.params);
+          const lines = rows.length ? db.prepare(`SELECT l.*, m.code AS material_code, m.name AS material_name, m.unit, s.code AS move_code, s.status AS move_status, s.received_qty, s.discrepancy_qty, s.discrepancy_status, s.receiver_id, s.quantity AS issued_qty
+      FROM material_request_lines l JOIN materials m ON m.id = l.material_id LEFT JOIN stock_moves s ON s.id = l.move_id WHERE l.request_id IN (${rows.map((r) => r.id).join(",")})`).all() : [];
+          res.json(rows.map((r) => ({
+            ...r,
+            lines: lines.filter((l) => l.request_id === r.id).map((l) => ({ ...l, can_receive: l.move_status === "cho_ky_nhan" && l.receiver_id === req.ctx.user.id })),
+            can_issue: r.status === "cho_kho" && can(req.ctx, "stock") && r.created_by !== req.ctx.user.id
+          })));
+        });
+        app.post("/api/production/material-requests/:id/issue", need("stock"), idempotent((req) => {
+          const q = db.prepare("SELECT * FROM material_requests WHERE id = ?").get(req.params.id);
+          if (!q) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng t\xECm th\u1EA5y y\xEAu c\u1EA7u.");
+          const wh = db.prepare("SELECT * FROM warehouses WHERE id = ?").get(q.warehouse_id);
+          if (req.ctx.workshopId && wh.workshop_id !== req.ctx.workshopId) throw new Denied(404, "NOT_FOUND", "Y\xEAu c\u1EA7u ngo\xE0i ph\u1EA1m vi kho \u0111\u01B0\u1EE3c c\u1EA5p.");
+          if (q.status !== "cho_kho") throw new Denied(409, "INVALID_STATE", "Y\xEAu c\u1EA7u \u0111\xE3 \u0111\u01B0\u1EE3c x\u1EED l\xFD.");
+          if (q.created_by === req.ctx.user.id) throw new Denied(403, "SOD_SAME_PERSON", "Ng\u01B0\u1EDDi l\u1EADp y\xEAu c\u1EA7u kh\xF4ng t\u1EF1 giao v\u1EADt t\u01B0 cho m\xECnh.");
+          const o = db.prepare("SELECT * FROM production_orders WHERE id = ?").get(q.order_id);
+          const p = db.prepare("SELECT locked FROM periods WHERE period = ?").get(C.today().slice(0, 7));
+          if (p && p.locked) throw new Denied(423, "PERIOD_LOCKED", "K\u1EF3 hi\u1EC7n t\u1EA1i \u0111\xE3 kh\xF3a.");
+          if (!p) db.prepare("INSERT INTO periods (period, locked) VALUES (?, 0)").run(C.today().slice(0, 7));
+          const qtyBy = Object.fromEntries(((req.body || {}).lines || []).map((l) => [Number(l.line_id), Number(l.qty)]));
+          const lines = db.prepare("SELECT l.*, m.code, m.unit, m.unit_price FROM material_request_lines l JOIN materials m ON m.id = l.material_id WHERE l.request_id = ?").all(q.id);
+          const made = [];
+          for (const l of lines) {
+            const qty = qtyBy[l.id] != null ? qtyBy[l.id] : l.requested_qty;
+            if (!(qty > 0)) continue;
+            const bal = balanceOf(db, q.warehouse_id, l.material_id);
+            if (bal.available < qty) throw new Denied(409, "INSUFFICIENT_STOCK", `Kh\xF4ng \u0111\u1EE7 t\u1ED3n kh\u1EA3 d\u1EE5ng ${l.code}: c\xF2n ${bal.available} ${l.unit}, y\xEAu c\u1EA7u ${qty}.`);
+            const code = nextCode(db, "stock_moves", "PX");
+            const mid = db.prepare(`INSERT INTO stock_moves (code, move_type, warehouse_id, material_id, quantity, unit_price, period, ref, note, created_by, receiver_id, created_at, order_id)
+        VALUES (?, 'xuat', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(code, q.warehouse_id, l.material_id, qty, l.unit_price, C.today().slice(0, 7), o.code, `C\u1EA5p theo ${q.code}`, req.ctx.user.id, q.created_by, C.nowIso(), o.id).lastInsertRowid;
+            db.prepare("UPDATE material_request_lines SET move_id = ? WHERE id = ?").run(mid, l.id);
+            made.push(code);
+          }
+          if (!made.length) throw new Denied(400, "NOTHING_ISSUED", "Kh\xF4ng c\xF3 d\xF2ng n\xE0o \u0111\u01B0\u1EE3c giao.");
+          db.prepare(`UPDATE material_requests SET status = 'dang_ban_giao', issued_by = ? WHERE id = ?`).run(req.ctx.user.id, q.id);
+          audit(db, { user: req.ctx.user, action: "giao_vat_tu", objectType: "material_request", objectCode: q.code, changes: { phieu: made }, ip: req.ip });
+          return { ok: true, moves: made };
+        }));
+        app.get("/api/production/assignments", need("view"), (req, res) => {
+          const s = scope(req.ctx);
+          const own = req.ctx.ownOnly ? ` OR t.assignee_id = ${Number(req.ctx.user.id)}` : "";
+          res.json(db.prepare(`SELECT t.*, o.code AS order_code, k.name AS sku_name, st.name AS stage_name, a.full_name AS assignee_name, g.full_name AS assigned_by_name
+      FROM tasks t JOIN production_orders o ON o.id = t.order_id JOIN skus k ON k.id = o.sku_id LEFT JOIN stages st ON st.id = t.stage_id
+      JOIN users a ON a.id = t.assignee_id JOIN users g ON g.id = t.assigned_by WHERE t.order_id IS NOT NULL AND (${s.sql}${own}) ORDER BY t.id DESC LIMIT 300`).all(...s.params).map((t) => ({ ...t, can_sign: t.status === "cho_ky_nhan" && t.assignee_id === req.ctx.user.id })));
+        });
+        app.post("/api/production/assignments", need("submit"), idempotent((req) => {
+          const b = req.body || {}, o = loadOrder(req.ctx, b.order_id);
+          if (!["da_cap_vat_tu", "dang_san_xuat"].includes(o.status)) throw new Denied(409, "INVALID_STATE", "Ch\u1EC9 ph\xE2n c\xF4ng khi l\u1EC7nh \u0111\xE3 c\xF3 v\u1EADt t\u01B0 ho\u1EB7c \u0111ang s\u1EA3n xu\u1EA5t.");
+          const st = db.prepare("SELECT * FROM stages WHERE id = ? AND product_group = ?").get(b.stage_id, o.product_group);
+          if (!st) throw new Denied(400, "BAD_STAGE", "C\xF4ng \u0111o\u1EA1n kh\xF4ng thu\u1ED9c nh\xF3m s\u1EA3n ph\u1EA9m c\u1EE7a l\u1EC7nh.");
+          const u = db.prepare("SELECT * FROM users WHERE id = ? AND active = 1").get(b.assignee_id);
+          if (!u) throw new Denied(400, "BAD_USER", "Ng\u01B0\u1EDDi nh\u1EADn vi\u1EC7c kh\xF4ng h\u1EE3p l\u1EC7.");
+          const code = nextCode(db, "tasks", "PC");
+          db.prepare(`INSERT INTO tasks (code, title, workshop_id, assigned_by, assignee_id, order_id, stage_id, machine, target_qty, due_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(code, `${st.name} \u2013 ${o.code}`, o.workshop_id, req.ctx.user.id, u.id, o.id, st.id, b.machine || null, num(b.target_qty), b.due_date || o.due_date, C.nowIso());
+          audit(db, { user: req.ctx.user, action: "giao_viec", objectType: "production_order", objectCode: o.code, changes: { cong_doan: st.name, nguoi: u.username, san_luong: num(b.target_qty) }, ip: req.ip });
+          return { ok: true, code };
+        }));
+        app.get("/api/production/reports", need("view"), (req, res) => {
+          const s = scope(req.ctx);
+          const own = req.ctx.ownOnly ? ` OR r.reported_by = ${Number(req.ctx.user.id)}` : "";
+          res.json(db.prepare(`SELECT r.*, o.code AS order_code, k.name AS sku_name, k.unit, st.name AS stage_name, st.is_final, u.full_name AS reported_by_name, a.full_name AS accepted_by_name
+      FROM production_reports r JOIN production_orders o ON o.id = r.order_id JOIN skus k ON k.id = o.sku_id LEFT JOIN stages st ON st.id = r.stage_id
+      JOIN users u ON u.id = r.reported_by LEFT JOIN users a ON a.id = r.accepted_by WHERE r.order_id IS NOT NULL AND (${s.sql}${own}) ORDER BY r.id DESC LIMIT 300`).all(...s.params).map((r) => ({ ...r, can_accept: r.status === "cho_nghiem_thu" && can(req.ctx, "accept") && r.reported_by !== req.ctx.user.id })));
+        });
+        app.post("/api/production/reports", need("create"), idempotent((req) => {
+          const b = req.body || {}, o = loadOrder(req.ctx, b.order_id);
+          if (!["da_cap_vat_tu", "dang_san_xuat"].includes(o.status)) throw new Denied(409, "INVALID_STATE", `L\u1EC7nh ${o.code} kh\xF4ng \u1EDF tr\u1EA1ng th\xE1i nh\u1EADn b\xE1o c\xE1o s\u1EA3n l\u01B0\u1EE3ng.`);
+          const st = db.prepare("SELECT * FROM stages WHERE id = ? AND product_group = ?").get(b.stage_id, o.product_group);
+          if (!st) throw new Denied(400, "BAD_STAGE", "C\xF4ng \u0111o\u1EA1n kh\xF4ng thu\u1ED9c nh\xF3m s\u1EA3n ph\u1EA9m c\u1EE7a l\u1EC7nh.");
+          const done = Number(b.qty_done), wip = Number(b.qty_wip || 0), def = Number(b.qty_defect || 0), rew = Number(b.qty_rework || 0);
+          if (!(done >= 0) || !(wip >= 0) || !(def >= 0) || !(rew >= 0) || done + wip + def + rew <= 0) throw new Denied(400, "BAD_QTY", "S\u1ED1 l\u01B0\u1EE3ng kh\xF4ng h\u1EE3p l\u1EC7.");
+          const code = nextCode(db, "production_reports", "BCSL");
+          db.prepare(`INSERT INTO production_reports (code, order_code, quantity, workshop_id, reported_by, order_id, stage_id, work_date, shift, qty_wip, qty_defect, qty_rework, note, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(code, o.code, done, o.workshop_id, req.ctx.user.id, o.id, st.id, b.work_date || C.today(), b.shift || null, wip, def, rew, b.note || null, C.nowIso());
+          audit(db, { user: req.ctx.user, action: "bao_cao_san_luong", objectType: "production_order", objectCode: o.code, changes: { cong_doan: st.name, thuc_hien: done, ban_thanh_pham: wip, loi: def, lam_lai: rew }, ip: req.ip });
+          C.advance(db, o.id, req.ctx.user);
+          return { ok: true, code };
+        }));
+        function createReceipt(ctx, b, ip) {
+          if (!can(ctx, "submit")) throw new Denied(403, "FORBIDDEN", "Kh\xF4ng c\xF3 quy\u1EC1n \u0111\u1EC1 ngh\u1ECB nh\u1EADp kho.");
+          const o = loadOrder(ctx, b.order_id);
+          if (!["dang_san_xuat", "cho_qc", "cho_nhap_kho"].includes(o.status)) throw new Denied(409, "INVALID_STATE", `L\u1EC7nh ${o.code} kh\xF4ng \u1EDF tr\u1EA1ng th\xE1i \u0111\u1EC1 ngh\u1ECB nh\u1EADp kho.`);
+          const m = C.orderMetrics(db, o), qty = Number(b.qty);
+          if (!(qty > 0)) throw new Denied(400, "BAD_QTY", "S\u1ED1 l\u01B0\u1EE3ng \u0111\u1EC1 ngh\u1ECB nh\u1EADp ph\u1EA3i l\u1EDBn h\u01A1n 0.");
+          if (qty > m.can_request_import) throw new Denied(409, "OVER_QC", `Ch\u1EC9 \u0111\u1EC1 ngh\u1ECB nh\u1EADp h\xE0ng \u0111\u1EA1t QC ch\u01B0a nh\u1EADp: t\u1ED1i \u0111a ${m.can_request_import}.`);
+          const wh = Number(b.warehouse_id) || (db.prepare("SELECT warehouse_id FROM workshops WHERE id = ?").get(o.workshop_id) || {}).warehouse_id;
+          if (!wh) throw new Denied(400, "NO_WAREHOUSE", "Ch\u01B0a ch\u1ECDn kho nh\u1EADn th\xE0nh ph\u1EA9m.");
+          const code = nextCode(db, "fg_receipts", "NTP");
+          db.prepare("INSERT INTO fg_receipts (code, order_id, warehouse_id, requested_qty, requested_by, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(code, o.id, wh, qty, ctx.user.id, C.nowIso());
+          audit(db, { user: ctx.user, action: "tao_chung_tu", objectType: "fg_receipt", objectCode: code, changes: { lenh: o.code, so_luong: qty, oem: o.order_type === "oem" ? o.customer_name : null }, ip });
+          return { code };
+        }
+        app.post("/api/production/fg-receipts", need("submit"), idempotent((req) => ({ ok: true, ...createReceipt(req.ctx, req.body || {}, req.ip) })));
+        app.get("/api/production/fg-receipts", need("view"), (req, res) => {
+          const s = scope(req.ctx);
+          res.json(db.prepare(`SELECT f.*, o.code AS order_code, o.order_type, cu.name AS customer_name, k.code AS sku_code, k.name AS sku_name, k.unit, w.code AS warehouse_code, u.full_name AS requested_by_name, c.full_name AS confirmed_by_name
+      FROM fg_receipts f JOIN production_orders o ON o.id = f.order_id JOIN skus k ON k.id = o.sku_id JOIN warehouses w ON w.id = f.warehouse_id LEFT JOIN customers cu ON cu.id = o.customer_id
+      JOIN users u ON u.id = f.requested_by LEFT JOIN users c ON c.id = f.confirmed_by WHERE ${s.sql} ORDER BY f.id DESC LIMIT 300`).all(...s.params).map((f) => ({ ...f, can_confirm: f.status === "cho_kho_xac_nhan" && can(req.ctx, "stock") && f.requested_by !== req.ctx.user.id })));
+        });
+        app.post("/api/production/fg-receipts/:id/confirm", need("stock"), idempotent((req) => {
+          const f = db.prepare("SELECT * FROM fg_receipts WHERE id = ?").get(req.params.id);
+          if (!f) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng t\xECm th\u1EA5y phi\u1EBFu.");
+          const wh = db.prepare("SELECT * FROM warehouses WHERE id = ?").get(f.warehouse_id);
+          if (req.ctx.workshopId && wh.workshop_id !== req.ctx.workshopId) throw new Denied(404, "NOT_FOUND", "Phi\u1EBFu ngo\xE0i ph\u1EA1m vi kho.");
+          if (f.status !== "cho_kho_xac_nhan") throw new Denied(409, "INVALID_STATE", "Phi\u1EBFu \u0111\xE3 \u0111\u01B0\u1EE3c x\u1EED l\xFD.");
+          if (f.requested_by === req.ctx.user.id) throw new Denied(403, "SOD_SAME_PERSON", "Ng\u01B0\u1EDDi \u0111\u1EC1 ngh\u1ECB nh\u1EADp kh\xF4ng t\u1EF1 x\xE1c nh\u1EADn nh\u1EADp kho.");
+          const b = req.body || {}, mode = b.mode || "du", reason = String(b.reason || "").trim();
+          let got = f.requested_qty, st = "da_nhap";
+          if (mode === "tu_choi") {
+            if (!reason) throw new Denied(400, "REASON_REQUIRED", "T\u1EEB ch\u1ED1i ph\u1EA3i c\xF3 l\xFD do.");
+            got = null;
+            st = "tu_choi";
+          } else if (mode === "thieu") {
+            got = Number(b.received_qty);
+            if (!(got >= 0) || got >= f.requested_qty) throw new Denied(400, "BAD_QTY", "S\u1ED1 th\u1EF1c nh\u1EADn ph\u1EA3i nh\u1ECF h\u01A1n s\u1ED1 \u0111\u1EC1 ngh\u1ECB.");
+            if (!reason) throw new Denied(400, "REASON_REQUIRED", "Nh\u1EADn thi\u1EBFu ph\u1EA3i ghi l\xFD do.");
+            st = "nhap_thieu";
+          } else if (mode !== "du") throw new Denied(400, "BAD_MODE", "C\xE1ch x\xE1c nh\u1EADn kh\xF4ng h\u1EE3p l\u1EC7.");
+          db.prepare("UPDATE fg_receipts SET status = ?, received_qty = ?, reason = ?, confirmed_by = ?, confirmed_at = ? WHERE id = ?").run(st, got, reason || null, req.ctx.user.id, C.nowIso(), f.id);
+          audit(db, { user: req.ctx.user, action: st === "tu_choi" ? "tu_choi_nhap" : "xac_nhan_nhap_kho", objectType: "fg_receipt", objectCode: f.code, changes: { de_nghi: f.requested_qty, thuc_nhan: got }, reason: reason || null, ip: req.ip });
+          C.advance(db, f.order_id, req.ctx.user);
+          return { ok: true, status: st };
+        }));
+        app.post("/api/production/orders/:id/settlement", need("submit"), idempotent((req) => {
+          const o = loadOrder(req.ctx, req.params.id);
+          if (o.status !== "cho_quyet_toan") throw new Denied(409, "INVALID_STATE", "L\u1EC7nh ch\u01B0a \u1EDF b\u01B0\u1EDBc quy\u1EBFt to\xE1n.");
+          if (db.prepare(`SELECT 1 FROM order_settlements WHERE order_id = ? AND status = 'cho_duyet'`).get(o.id)) throw new Denied(409, "PENDING", "\u0110\xE3 c\xF3 b\u1EA3n quy\u1EBFt to\xE1n ch\u1EDD duy\u1EC7t.");
+          const m = C.orderMetrics(db, o), issued = C.materialIssued(db, o.id);
+          const lines = C.materialNeeds(db, o, m.qc_pass).map((n) => {
+            const got = (issued[n.material_id] || {}).received || 0;
+            return { material: n.code, name: n.name, unit: n.unit, da_nhan: got, dinh_muc_theo_dat_qc: n.need, chenh_lech: Math.round((got - n.need) * 1e3) / 1e3 };
+          });
+          const explanation = String((req.body || {}).explanation || "").trim();
+          if (lines.some((l) => l.chenh_lech !== 0) && !explanation) throw new Denied(400, "EXPLANATION_REQUIRED", "C\xF3 ch\xEAnh l\u1EC7ch so v\u1EDBi \u0111\u1ECBnh m\u1EE9c: ph\u1EA3i gi\u1EA3i tr\xECnh (hao h\u1EE5t, tr\u1EA3 l\u1EA1i, c\xF2n gi\u1EEF\u2026).");
+          const r = db.prepare("INSERT INTO order_settlements (order_id, lines, explanation, submitted_by, created_at) VALUES (?, ?, ?, ?, ?)").run(o.id, JSON.stringify(lines), explanation || null, req.ctx.user.id, C.nowIso());
+          audit(db, { user: req.ctx.user, action: "gui_quyet_toan", objectType: "production_order", objectCode: o.code, changes: lines, reason: explanation || null, ip: req.ip });
+          return { ok: true, id: r.lastInsertRowid, lines };
+        }));
+        app.post("/api/production/settlements/:id/decide", need("view"), idempotent((req) => {
+          const s = db.prepare("SELECT * FROM order_settlements WHERE id = ?").get(req.params.id);
+          if (!s || s.status !== "cho_duyet") throw new Denied(404, "NOT_FOUND", "Kh\xF4ng c\xF3 b\u1EA3n quy\u1EBFt to\xE1n ch\u1EDD duy\u1EC7t.");
+          const o = loadOrder(req.ctx, s.order_id);
+          if (!can(req.ctx, "approve") && !can(req.ctx, "check")) throw new Denied(403, "FORBIDDEN", "Kh\xF4ng c\xF3 quy\u1EC1n duy\u1EC7t quy\u1EBFt to\xE1n.");
+          if (s.submitted_by === req.ctx.user.id) throw new Denied(403, "SOD_SELF_APPROVAL", "Ng\u01B0\u1EDDi l\u1EADp quy\u1EBFt to\xE1n kh\xF4ng t\u1EF1 duy\u1EC7t.");
+          const ok = !!(req.body || {}).approve, note = String((req.body || {}).note || "").trim();
+          if (!ok && !note) throw new Denied(400, "REASON_REQUIRED", "Kh\xF4ng duy\u1EC7t ph\u1EA3i ghi l\xFD do.");
+          db.prepare("UPDATE order_settlements SET status = ?, approved_by = ?, decided_at = ?, decision_note = ? WHERE id = ?").run(ok ? "da_duyet" : "tu_choi", req.ctx.user.id, C.nowIso(), note || null, s.id);
+          audit(db, { user: req.ctx.user, action: ok ? "duyet_quyet_toan" : "tu_choi_quyet_toan", objectType: "production_order", objectCode: o.code, reason: note || null, ip: req.ip });
+          if (ok) C.setStatus(db, o, "hoan_thanh", req.ctx.user, "Quy\u1EBFt to\xE1n \u0111\u01B0\u1EE3c duy\u1EC7t");
+          return { ok: true };
+        }));
+        app.get("/api/production/stats", need("view"), (req, res) => {
+          const s = scope(req.ctx);
+          const from = req.query.from || new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10), to = req.query.to || C.today();
+          const by = ["workshop", "sku", "order", "worker", "brand", "stage"].includes(req.query.by) ? req.query.by : "workshop";
+          const period = ["day", "week", "month", "all"].includes(req.query.period) ? req.query.period : "all";
+          const KEY = { workshop: ["w.code", "w.name"], sku: ["k.code", "k.name"], order: ["o.code", "k.name"], worker: ["u.username", "u.full_name"], brand: ["COALESCE(b.code,'-')", "COALESCE(b.name,'Kh\xF4ng th\u01B0\u01A1ng hi\u1EC7u')"], stage: ["st.code", "st.name"] }[by];
+          const P = { day: "r.work_date", week: "strftime('%Y-W%W', r.work_date)", month: "substr(r.work_date, 1, 7)", all: "'To\xE0n k\u1EF3'" }[period];
+          const rows = db.prepare(`SELECT ${P} AS period, ${KEY[0]} AS key, ${KEY[1]} AS label,
+        COALESCE(SUM(CASE WHEN r.status != 'tra_lai' THEN r.quantity END), 0) AS qty_done,
+        COALESCE(SUM(CASE WHEN r.status = 'da_nghiem_thu' AND st.is_final = 1 THEN r.qc_pass END), 0) AS qc_pass_final,
+        COALESCE(SUM(CASE WHEN r.status != 'tra_lai' THEN r.qty_defect + COALESCE(r.qc_defect, 0) END), 0) AS defect,
+        COUNT(*) AS reports, GROUP_CONCAT(DISTINCT o.code) AS orders
+      FROM production_reports r JOIN production_orders o ON o.id = r.order_id JOIN skus k ON k.id = o.sku_id JOIN workshops w ON w.id = o.workshop_id
+      LEFT JOIN brands b ON b.id = o.brand_id JOIN users u ON u.id = r.reported_by LEFT JOIN stages st ON st.id = r.stage_id
+      WHERE r.work_date BETWEEN ? AND ? AND ${s.sql} GROUP BY 1, 2, 3 ORDER BY 1, 2`).all(from, to, ...s.params);
+          res.json({ from, to, by, period, rows: rows.map((r) => ({ ...r, orders: r.orders ? r.orders.split(",") : [] })) });
+        });
+        app.get("/api/production/workers", need("view"), (req, res) => {
+          const ws = req.ctx.workshopId;
+          res.json(db.prepare(`SELECT DISTINCT u.id, u.full_name FROM users u JOIN user_roles r ON r.user_id = u.id WHERE u.active = 1 AND (? IS NULL OR r.workshop_id = ? OR r.workshop_id IS NULL) ORDER BY u.full_name`).all(ws || null, ws || null));
+        });
+        void ROLE_DEFS;
+      };
+    }
+  });
+
+  // ../kfe/src/app.js
+  var require_app = __commonJS({
+    "../kfe/src/app.js"(exports, module) {
+      "use strict";
+      var path = require_alias_path();
+      var express = require_alias_express();
+      var { verifyPassword, issueToken, verify, readCookie, TTL_MS } = require_alias_auth();
+      var { ROLE_DEFS, buildContext, can, stripSensitive, scopeWhere, today } = require_permissions();
+      var { audit } = require_audit();
+      var { Denied, expireDelegations, ownApprovalLimit, decide } = require_approval();
+      var P = require_production_core();
+      var GROUPS = {
+        vat_tu: "V\u1EADt t\u01B0",
+        tien_do: "Ti\u1EBFn \u0111\u1ED9 s\u1EA3n xu\u1EA5t",
+        chat_luong: "Ch\u1EA5t l\u01B0\u1EE3ng QC",
+        may_moc: "M\xE1y m\xF3c",
+        giao_viec: "Giao vi\u1EC7c",
+        phe_duyet: "Ph\xEA duy\u1EC7t",
+        cong_no: "C\xF4ng n\u1EE3",
+        hop_dong_oem: "H\u1EE3p \u0111\u1ED3ng OEM"
+      };
+      var PRIORITY = ["Kh\u1EA9n c\u1EA5p", "Cao", "Trung b\xECnh", "Th\u1EA5p"];
+      function dayDiff(due) {
+        if (!due) return null;
+        return Math.round((Date.parse(due + "T00:00:00Z") - Date.parse(today() + "T00:00:00Z")) / 864e5);
+      }
+      function dueBucket(diff) {
+        return diff === null ? 3 : diff < 0 ? 0 : diff === 0 ? 1 : 2;
+      }
+      function compareAlerts(a, b) {
+        return a.priority - b.priority || a.due_bucket - b.due_bucket || (a.due_bucket === 0 || a.due_bucket === 2 ? a.due_in_days - b.due_in_days : 0) || a.code.localeCompare(b.code);
+      }
+      function createApp(db) {
+        const app = express();
+        app.disable("x-powered-by");
+        app.set("trust proxy", 1);
+        app.use(express.json({ limit: "200kb" }));
+        app.use((req, res, next) => {
+          res.set({ "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin" });
+          next();
+        });
+        app.post("/api/login", (req, res) => {
+          const { username, password } = req.body || {};
+          const user = db.prepare("SELECT * FROM users WHERE username = ? AND active = 1").get(String(username || ""));
+          if (!user || !verifyPassword(String(password || ""), user.password_hash)) {
+            audit(db, { user: user || null, action: "dang_nhap_that_bai", objectType: "user", objectCode: String(username || ""), ip: req.ip });
+            return res.status(401).json({ error: "Sai t\xEAn \u0111\u0103ng nh\u1EADp ho\u1EB7c m\u1EADt kh\u1EA9u." });
+          }
+          const token = issueToken(user.id);
+          audit(db, { user, action: "dang_nhap", objectType: "user", objectCode: user.username, ip: req.ip });
+          res.cookie("kf_session", token, { httpOnly: true, sameSite: "strict", secure: false, maxAge: TTL_MS });
+          res.json({ ok: true, token });
+        });
+        app.post("/api/logout", (req, res) => {
+          res.clearCookie("kf_session");
+          res.json({ ok: true });
+        });
+        app.use("/api", (req, res, next) => {
+          const bearer = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+          const p = verify(bearer || readCookie(req, "kf_session"));
+          if (!p) return res.status(401).json({ error: "Ch\u01B0a \u0111\u0103ng nh\u1EADp." });
+          const user = db.prepare("SELECT id, username, full_name FROM users WHERE id = ? AND active = 1").get(p.uid);
+          if (!user) return res.status(401).json({ error: "T\xE0i kho\u1EA3n kh\xF4ng ho\u1EA1t \u0111\u1ED9ng." });
+          const ctx = buildContext(db, user, req.headers["x-role"]);
+          if (!ctx) return res.status(403).json({ error: "T\xE0i kho\u1EA3n ch\u01B0a \u0111\u01B0\u1EE3c c\u1EA5p vai tr\xF2 c\xF2n hi\u1EC7u l\u1EF1c." });
+          req.ctx = ctx;
+          expireDelegations(db);
+          next();
+        });
+        const need = (action) => (req, res, next) => can(req.ctx, action) ? next() : res.status(403).json({ error: "Kh\xF4ng c\xF3 quy\u1EC1n th\u1EF1c hi\u1EC7n thao t\xE1c n\xE0y.", code: "FORBIDDEN" });
+        const deny = (res, e) => res.status(e.status || 500).json({ error: e.message, code: e.code });
+        app.get("/api/me", (req, res) => {
+          const c = req.ctx;
+          const ws = c.workshopId ? db.prepare("SELECT code, name FROM workshops WHERE id = ?").get(c.workshopId) : null;
+          const mc = db.prepare("SELECT must_change_password FROM users WHERE id = ?").get(c.user.id);
+          res.json({
+            user: c.user,
+            role: c.role,
+            mustChangePassword: !!(mc && mc.must_change_password),
+            roleLabel: c.roleLabel,
+            actions: [...c.actions],
+            sensitive: c.sensitive,
+            scope: c.ownOnly ? "D\u1EEF li\u1EC7u c\u1EE7a t\xF4i" : ws ? `X\u01B0\u1EDFng ${ws.code} \xB7 ${ws.name}` : "To\xE0n b\u1ED9 ph\u1EA1m vi \u0111\u01B0\u1EE3c c\u1EA5p",
+            roles: c.roles.map((r) => ({ role: r.role, label: ROLE_DEFS[r.role].label, workshop_id: r.workshop_id, approval_limit: r.approval_limit, valid_to: r.valid_to }))
+          });
+        });
+        app.get("/api/workshops", need("view"), (req, res) => {
+          const s = scopeWhere(req.ctx, { workshopCol: "id" });
+          res.json(db.prepare(`SELECT id, code, name FROM workshops WHERE active = 1 AND ${s.sql} ORDER BY code`).all(...s.params));
+        });
+        function scopedAlerts(ctx, q) {
+          const s = scopeWhere(ctx, { ownerCol: "a.assignee_id", workshopCol: "a.workshop_id" });
+          const rows = db.prepare(`SELECT a.*, w.code AS workshop_code, u.full_name AS assignee_name
+      FROM alerts a LEFT JOIN workshops w ON w.id = a.workshop_id LEFT JOIN users u ON u.id = a.assignee_id
+      WHERE a.resolved = 0 AND ${s.sql}`).all(...s.params);
+          const text = String(q.q || "").trim().toLowerCase();
+          return rows.map((a) => {
+            const d = dayDiff(a.due_date);
+            return { ...a, due_in_days: d, due_bucket: dueBucket(d), priority_label: PRIORITY[a.priority], group_label: GROUPS[a.group_code] || a.group_code };
+          }).filter((a) => (q.priority === void 0 || q.priority === "" || a.priority === Number(q.priority)) && (q.due === void 0 || q.due === "" || a.due_bucket === Number(q.due)) && (!q.workshop || a.workshop_code === q.workshop) && (!text || `${a.code} ${a.content} ${a.target}`.toLowerCase().includes(text)));
+        }
+        app.get("/api/alerts", need("view"), (req, res) => {
+          P.syncAlerts(db);
+          const base = scopedAlerts(req.ctx, req.query);
+          const group = req.query.group || "";
+          const rows = base.filter((a) => !group || a.group_code === group).sort(compareAlerts);
+          const pageSize = Math.min(Math.max(Number(req.query.pageSize) || 15, 5), 100);
+          const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+          const page = Math.min(Math.max(Number(req.query.page) || 1, 1), pages);
+          const groupCounts = Object.fromEntries(Object.keys(GROUPS).map((g) => [g, base.filter((a) => a.group_code === g).length]));
+          res.json({
+            kpi: {
+              total: base.length,
+              urgent: base.filter((a) => a.priority === 0).length,
+              overdue: base.filter((a) => a.due_bucket === 0).length,
+              today: base.filter((a) => a.due_bucket === 1).length,
+              waiting_approval: base.filter((a) => a.status === "cho_phe_duyet").length
+            },
+            groups: GROUPS,
+            groupCounts,
+            total: rows.length,
+            page,
+            pages,
+            pageSize,
+            sensitive: req.ctx.sensitive,
+            items: rows.slice((page - 1) * pageSize, page * pageSize).map((a) => stripSensitive(req.ctx, a))
+          });
+        });
+        app.get("/api/alerts/export.csv", need("export"), (req, res) => {
+          const rows = scopedAlerts(req.ctx, req.query).filter((a) => !req.query.group || a.group_code === req.query.group).sort(compareAlerts).map((a) => stripSensitive(req.ctx, a));
+          const cols = ["code", "priority_label", "group_label", "content", "target", "impact", "workshop_code", "due_date", "assignee_name", "status"].concat(req.ctx.sensitive ? ["est_value"] : []);
+          const esc = (v) => v == null ? "" : `"${String(v).replace(/"/g, '""')}"`;
+          const csv = "\uFEFF" + cols.join(",") + "\n" + rows.map((r) => cols.map((c) => esc(r[c])).join(",")).join("\n");
+          audit(db, { user: req.ctx.user, action: req.ctx.sensitive ? "xuat_du_lieu_nhay_cam" : "xuat_bao_cao", objectType: "alerts", objectCode: `${rows.length} d\xF2ng`, changes: { role: req.ctx.role, filter: req.query }, ip: req.ip });
+          res.type("text/csv").attachment("canh-bao.csv").send(csv);
+        });
+        app.post("/api/alerts/:id/close", need("view"), (req, res) => {
+          const s = scopeWhere(req.ctx, { ownerCol: "assignee_id" });
+          const a = db.prepare(`SELECT * FROM alerts WHERE id = ? AND ${s.sql}`).get(req.params.id, ...s.params);
+          if (!a) return res.status(404).json({ error: "Kh\xF4ng t\xECm th\u1EA5y c\u1EA3nh b\xE1o trong ph\u1EA1m vi \u0111\u01B0\u1EE3c c\u1EA5p." });
+          const reason = String((req.body || {}).exception_reason || "").trim();
+          if (!a.resolved && !(can(req.ctx, "approve") && reason))
+            return res.status(409).json({ error: "Nguy\xEAn nh\xE2n th\u1EF1c t\u1EBF ch\u01B0a \u0111\u01B0\u1EE3c x\u1EED l\xFD. Ch\u1EC9 \u0111\xF3ng khi c\xF3 ngo\u1EA1i l\u1EC7 h\u1EE3p l\u1EC7 \u0111\u01B0\u1EE3c ph\xEA duy\u1EC7t.", code: "NOT_RESOLVED" });
+          db.prepare("UPDATE alerts SET resolved = 1, status = ? WHERE id = ?").run("da_dong", a.id);
+          audit(db, { user: req.ctx.user, action: "dong_canh_bao", objectType: "alert", objectCode: a.code, reason: reason || "\u0110\xE3 x\u1EED l\xFD nguy\xEAn nh\xE2n", ip: req.ip });
+          res.json({ ok: true });
+        });
+        function loadDoc(ctx, id) {
+          const s = scopeWhere(ctx, { ownerCol: "d.created_by", workshopCol: "d.workshop_id" });
+          return db.prepare(`SELECT d.*, u.full_name AS created_by_name, w.code AS workshop_code FROM documents d
+      JOIN users u ON u.id = d.created_by LEFT JOIN workshops w ON w.id = d.workshop_id WHERE d.id = ? AND ${s.sql}`).get(id, ...s.params);
+        }
+        app.get("/api/documents", need("view"), (req, res) => {
+          const s = scopeWhere(req.ctx, { ownerCol: "d.created_by", workshopCol: "d.workshop_id" });
+          const rows = db.prepare(`SELECT d.*, u.full_name AS created_by_name, w.code AS workshop_code FROM documents d
+      JOIN users u ON u.id = d.created_by LEFT JOIN workshops w ON w.id = d.workshop_id WHERE ${s.sql} ORDER BY d.code DESC`).all(...s.params);
+          res.json(rows.map((d) => stripSensitive(req.ctx, d)));
+        });
+        app.get("/api/documents/:id", need("view"), (req, res) => {
+          const d = loadDoc(req.ctx, req.params.id);
+          if (!d) return res.status(404).json({ error: "Kh\xF4ng t\xECm th\u1EA5y ch\u1EE9ng t\u1EEB trong ph\u1EA1m vi \u0111\u01B0\u1EE3c c\u1EA5p." });
+          res.json(stripSensitive(req.ctx, d));
+        });
+        app.patch("/api/documents/:id", need("edit_draft"), (req, res) => {
+          const d = loadDoc(req.ctx, req.params.id);
+          if (!d) return res.status(404).json({ error: "Kh\xF4ng t\xECm th\u1EA5y ch\u1EE9ng t\u1EEB." });
+          const p = db.prepare("SELECT locked FROM periods WHERE period = ?").get(d.period);
+          if (p && p.locked) return res.status(423).json({ error: `K\u1EF3 ${d.period} \u0111\xE3 kh\xF3a, kh\xF4ng s\u1EEDa tr\u1EF1c ti\u1EBFp. L\u1EADp \u0111\u1EC1 ngh\u1ECB \u0111i\u1EC1u ch\u1EC9nh \u0111\u1EC3 ph\xEA duy\u1EC7t.`, code: "PERIOD_LOCKED" });
+          if (d.status !== "nhap") return res.status(409).json({ error: "Ch\u1EC9 s\u1EEDa \u0111\u01B0\u1EE3c ch\u1EE9ng t\u1EEB nh\xE1p.", code: "INVALID_STATE" });
+          const title = String((req.body || {}).title || d.title);
+          const value = Number.isFinite(+req.body.value) ? Math.round(+req.body.value) : d.value;
+          db.prepare("UPDATE documents SET title = ?, value = ?, updated_at = ? WHERE id = ?").run(title, value, (/* @__PURE__ */ new Date()).toISOString(), d.id);
+          audit(db, { user: req.ctx.user, action: "chinh_sua", objectType: "document", objectCode: d.code, changes: { title: [d.title, title], value: [d.value, value] }, ip: req.ip });
+          res.json({ ok: true });
+        });
+        function idempotent(handler) {
+          return (req, res) => {
+            const key = req.headers["idempotency-key"];
+            if (!key) return res.status(400).json({ error: "Thi\u1EBFu Idempotency-Key.", code: "NO_IDEMPOTENCY_KEY" });
+            const prev = db.prepare("SELECT * FROM idempotency WHERE key = ? AND user_id = ?").get(key, req.ctx.user.id);
+            if (prev) return res.status(prev.status).set("Idempotent-Replay", "true").json(JSON.parse(prev.body));
+            let status = 200, body;
+            try {
+              db.transaction(() => {
+                body = handler(req);
+              })();
+            } catch (e) {
+              if (!(e instanceof Denied)) throw e;
+              status = e.status;
+              body = { error: e.message, code: e.code };
+              audit(db, { user: req.ctx.user, action: "tu_choi_he_thong", objectType: req.params.kind || "giao_dich", objectCode: req.params.id, changes: { code: e.code }, reason: e.message, ip: req.ip });
+            }
+            db.prepare("INSERT INTO idempotency (key, user_id, status, body, created_at) VALUES (?, ?, ?, ?, ?)").run(key, req.ctx.user.id, status, JSON.stringify(body), (/* @__PURE__ */ new Date()).toISOString());
+            res.status(status).json(body);
+          };
+        }
+        app.post("/api/documents/:id/approve", idempotent((req) => {
+          const d = loadDoc(req.ctx, req.params.id);
+          if (!d) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng t\xECm th\u1EA5y ch\u1EE9ng t\u1EEB trong ph\u1EA1m vi \u0111\u01B0\u1EE3c c\u1EA5p.");
+          const { via } = decide(db, req.ctx, d);
+          db.prepare(`UPDATE documents SET status = 'da_duyet', approved_by = ?, approved_via_delegation = ?, updated_at = ? WHERE id = ?`).run(req.ctx.user.id, via ? via.id : null, (/* @__PURE__ */ new Date()).toISOString(), d.id);
+          audit(db, {
+            user: req.ctx.user,
+            action: "phe_duyet",
+            objectType: "document",
+            objectCode: d.code,
+            changes: { status: "cho_duyet \u2192 da_duyet", delegation: via ? via.code : null },
+            reason: (req.body || {}).note || null,
+            ip: req.ip
+          });
+          return { ok: true, status: "da_duyet", delegation: via ? via.code : null };
+        }));
+        app.post("/api/documents/:id/reject", idempotent((req) => {
+          const d = loadDoc(req.ctx, req.params.id);
+          if (!d) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng t\xECm th\u1EA5y ch\u1EE9ng t\u1EEB trong ph\u1EA1m vi \u0111\u01B0\u1EE3c c\u1EA5p.");
+          const reason = String((req.body || {}).reason || "").trim();
+          if (!reason) throw new Denied(400, "REASON_REQUIRED", "Ph\u1EA3i nh\u1EADp l\xFD do t\u1EEB ch\u1ED1i.");
+          decide(db, req.ctx, d);
+          db.prepare(`UPDATE documents SET status = 'tu_choi', updated_at = ? WHERE id = ?`).run((/* @__PURE__ */ new Date()).toISOString(), d.id);
+          audit(db, { user: req.ctx.user, action: "tu_choi", objectType: "document", objectCode: d.code, changes: { status: "cho_duyet \u2192 tu_choi" }, reason, ip: req.ip });
+          return { ok: true, status: "tu_choi" };
+        }));
+        app.get("/api/periods", need("view"), (req, res) => res.json(db.prepare("SELECT * FROM periods ORDER BY period DESC").all()));
+        app.post("/api/periods/:period/lock", need("lock"), (req, res) => {
+          const r = db.prepare("UPDATE periods SET locked = 1, locked_by = ?, locked_at = ? WHERE period = ?").run(req.ctx.user.id, (/* @__PURE__ */ new Date()).toISOString(), req.params.period);
+          if (!r.changes) return res.status(404).json({ error: "Kh\xF4ng c\xF3 k\u1EF3 n\xE0y." });
+          audit(db, { user: req.ctx.user, action: "khoa_ky", objectType: "period", objectCode: req.params.period, ip: req.ip });
+          res.json({ ok: true });
+        });
+        app.post("/api/periods/:period/unlock", need("lock"), (req, res) => {
+          const reason = String((req.body || {}).reason || "").trim();
+          if (!reason) return res.status(400).json({ error: "M\u1EDF l\u1EA1i k\u1EF3 ph\u1EA3i c\xF3 l\xFD do v\xE0 \u0111\u01B0\u1EE3c l\u01B0u nh\u1EADt k\xFD." });
+          const r = db.prepare("UPDATE periods SET locked = 0 WHERE period = ?").run(req.params.period);
+          if (!r.changes) return res.status(404).json({ error: "Kh\xF4ng c\xF3 k\u1EF3 n\xE0y." });
+          audit(db, { user: req.ctx.user, action: "mo_lai_ky", objectType: "period", objectCode: req.params.period, reason, ip: req.ip });
+          res.json({ ok: true });
+        });
+        app.get("/api/delegations", need("view"), (req, res) => {
+          const rows = db.prepare(`SELECT d.*, f.full_name AS from_name, t.full_name AS to_name FROM delegations d
+      JOIN users f ON f.id = d.from_user JOIN users t ON t.id = d.to_user
+      WHERE d.from_user = ? OR d.to_user = ? OR ? ORDER BY d.code DESC`).all(req.ctx.user.id, req.ctx.user.id, req.ctx.role === "giam_doc" ? 1 : 0);
+          res.json(rows);
+        });
+        app.post("/api/delegations", (req, res) => {
+          const b = req.body || {};
+          const to = Number(b.to_user), limit = Math.round(Number(b.approval_limit) || 0);
+          if (!to || to === req.ctx.user.id) return res.status(400).json({ error: "Ng\u01B0\u1EDDi \u0111\u01B0\u1EE3c \u1EE7y quy\u1EC1n ph\u1EA3i l\xE0 ng\u01B0\u1EDDi kh\xE1c." });
+          if (!b.reason || !b.starts_at || !b.ends_at || b.ends_at <= b.starts_at) return res.status(400).json({ error: "Thi\u1EBFu l\xFD do ho\u1EB7c th\u1EDDi gian kh\xF4ng h\u1EE3p l\u1EC7." });
+          const own = ownApprovalLimit(db, req.ctx.user.id, { workshop_id: b.workshop_id || null, doc_type: b.doc_type });
+          if (own < 0) return res.status(403).json({ error: "B\u1EA1n kh\xF4ng c\xF3 quy\u1EC1n ph\xEA duy\u1EC7t \u0111\u1EC3 \u1EE7y quy\u1EC1n.", code: "NO_PERMISSION" });
+          if (limit > own) return res.status(403).json({ error: "H\u1EA1n m\u1EE9c \u1EE7y quy\u1EC1n v\u01B0\u1EE3t qu\xE1 h\u1EA1n m\u1EE9c c\u1EE7a ng\u01B0\u1EDDi \u1EE7y quy\u1EC1n.", code: "OVER_DELEGATOR_LIMIT" });
+          const code = "UQ-" + String(db.prepare("SELECT COUNT(*) n FROM delegations").get().n + 1).padStart(3, "0");
+          db.prepare(`INSERT INTO delegations (code, from_user, to_user, reason, starts_at, ends_at, doc_type, department_id, workshop_id, approval_limit, status, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'hieu_luc', ?)`).run(code, req.ctx.user.id, to, String(b.reason), b.starts_at, b.ends_at, String(b.doc_type || "xuat_vat_tu"), b.department_id || null, b.workshop_id || null, limit, (/* @__PURE__ */ new Date()).toISOString());
+          audit(db, { user: req.ctx.user, action: "uy_quyen", objectType: "delegation", objectCode: code, changes: { to_user: to, limit, from: b.starts_at, to: b.ends_at }, reason: b.reason, ip: req.ip });
+          res.status(201).json({ ok: true, code });
+        });
+        app.get("/api/tasks", need("view"), (req, res) => {
+          const s = scopeWhere(req.ctx, { ownerCol: "assignee_id" });
+          res.json(db.prepare(`SELECT * FROM tasks WHERE ${s.sql} ORDER BY code`).all(...s.params));
+        });
+        app.post("/api/tasks/:id/sign", idempotent((req) => {
+          const t = db.prepare("SELECT * FROM tasks WHERE id = ?").get(req.params.id);
+          if (!t) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng t\xECm th\u1EA5y nhi\u1EC7m v\u1EE5.");
+          if (t.assignee_id !== req.ctx.user.id) throw new Denied(403, "NOT_ASSIGNEE", "Ch\u1EC9 ng\u01B0\u1EDDi nh\u1EADn \u0111\u01B0\u1EE3c k\xFD nh\u1EADn. Ng\u01B0\u1EDDi giao kh\xF4ng \u0111\u01B0\u1EE3c x\xE1c nh\u1EADn thay.");
+          if (t.status !== "cho_ky_nhan") throw new Denied(409, "INVALID_STATE", "Nhi\u1EC7m v\u1EE5 \u0111\xE3 \u0111\u01B0\u1EE3c k\xFD nh\u1EADn.");
+          db.prepare(`UPDATE tasks SET status = 'da_ky_nhan', signed_at = ? WHERE id = ?`).run((/* @__PURE__ */ new Date()).toISOString(), t.id);
+          audit(db, { user: req.ctx.user, action: "ky_nhan", objectType: "task", objectCode: t.code, ip: req.ip });
+          return { ok: true };
+        }));
+        app.get("/api/reports", need("view"), (req, res) => {
+          const s = scopeWhere(req.ctx, { ownerCol: "reported_by" });
+          res.json(db.prepare(`SELECT * FROM production_reports WHERE ${s.sql} ORDER BY code`).all(...s.params));
+        });
+        app.post("/api/reports/:id/accept", idempotent((req) => {
+          if (!can(req.ctx, "accept")) throw new Denied(403, "FORBIDDEN", "Vai tr\xF2 hi\u1EC7n t\u1EA1i kh\xF4ng c\xF3 quy\u1EC1n nghi\u1EC7m thu.");
+          const s = scopeWhere(req.ctx, {});
+          const r = db.prepare(`SELECT * FROM production_reports WHERE id = ? AND ${s.sql}`).get(req.params.id, ...s.params);
+          if (!r) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng t\xECm th\u1EA5y b\xE1o c\xE1o trong ph\u1EA1m vi \u0111\u01B0\u1EE3c c\u1EA5p.");
+          if (r.reported_by === req.ctx.user.id) throw new Denied(403, "SOD_SELF_ACCEPT", "Ng\u01B0\u1EDDi b\xE1o c\xE1o s\u1EA3n l\u01B0\u1EE3ng kh\xF4ng \u0111\u01B0\u1EE3c t\u1EF1 nghi\u1EC7m thu.");
+          if (r.status !== "cho_nghiem_thu") throw new Denied(409, "INVALID_STATE", "B\xE1o c\xE1o \u0111\xE3 \u0111\u01B0\u1EE3c nghi\u1EC7m thu.");
+          const b = req.body || {};
+          const pass = b.qc_pass == null || b.qc_pass === "" ? r.quantity : Number(b.qc_pass);
+          const fail = b.qc_defect == null || b.qc_defect === "" ? Math.max(0, r.quantity - pass) : Number(b.qc_defect);
+          if (!(pass >= 0) || pass > r.quantity || !(fail >= 0) || pass + fail > r.quantity) throw new Denied(400, "BAD_QTY", "S\u1ED1 \u0111\u1EA1t QC + l\u1ED7i QC kh\xF4ng \u0111\u01B0\u1EE3c v\u01B0\u1EE3t s\u1ED1 th\u1EF1c hi\u1EC7n.");
+          db.prepare(`UPDATE production_reports SET status = 'da_nghiem_thu', accepted_by = ?, qc_pass = ?, qc_defect = ?, accepted_at = ? WHERE id = ?`).run(req.ctx.user.id, pass, fail, (/* @__PURE__ */ new Date()).toISOString(), r.id);
+          audit(db, { user: req.ctx.user, action: "nghiem_thu", objectType: "production_report", objectCode: r.code, changes: { thuc_hien: r.quantity, dat_qc: pass, loi_qc: fail }, ip: req.ip });
+          if (r.order_id) P.advance(db, r.order_id, req.ctx.user);
+          return { ok: true, qc_pass: pass };
+        }));
+        app.post("/api/reports/:id/return", idempotent((req) => {
+          if (!can(req.ctx, "accept")) throw new Denied(403, "FORBIDDEN", "Vai tr\xF2 hi\u1EC7n t\u1EA1i kh\xF4ng c\xF3 quy\u1EC1n nghi\u1EC7m thu.");
+          const s = scopeWhere(req.ctx, {});
+          const r = db.prepare(`SELECT * FROM production_reports WHERE id = ? AND ${s.sql}`).get(req.params.id, ...s.params);
+          if (!r) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng t\xECm th\u1EA5y b\xE1o c\xE1o trong ph\u1EA1m vi \u0111\u01B0\u1EE3c c\u1EA5p.");
+          if (r.reported_by === req.ctx.user.id) throw new Denied(403, "SOD_SELF_ACCEPT", "Ng\u01B0\u1EDDi b\xE1o c\xE1o kh\xF4ng t\u1EF1 x\u1EED l\xFD b\xE1o c\xE1o c\u1EE7a m\xECnh.");
+          if (r.status !== "cho_nghiem_thu") throw new Denied(409, "INVALID_STATE", "B\xE1o c\xE1o \u0111\xE3 \u0111\u01B0\u1EE3c x\u1EED l\xFD.");
+          const reason = String((req.body || {}).reason || "").trim();
+          if (!reason) throw new Denied(400, "REASON_REQUIRED", "Tr\u1EA3 l\u1EA1i ph\u1EA3i c\xF3 l\xFD do.");
+          db.prepare(`UPDATE production_reports SET status = 'tra_lai', accepted_by = ?, note = COALESCE(note || ' | ', '') || ? WHERE id = ?`).run(req.ctx.user.id, "Tr\u1EA3 l\u1EA1i: " + reason, r.id);
+          audit(db, { user: req.ctx.user, action: "tra_lai_bao_cao", objectType: "production_report", objectCode: r.code, reason, ip: req.ip });
+          return { ok: true };
+        }));
+        require_catalog()(app, db, { need, idempotent });
+        require_users()(app, db, { need, idempotent });
+        require_stock()(app, db, { need, idempotent, hooks: P.hooks });
+        require_products()(app, db, { need, idempotent });
+        require_production()(app, db, { need, idempotent });
+        app.get("/api/audit", (req, res) => {
+          if (!["giam_doc", "ke_toan", "pho_giam_doc"].includes(req.ctx.role)) return res.status(403).json({ error: "Kh\xF4ng c\xF3 quy\u1EC1n xem nh\u1EADt k\xFD ki\u1EC3m so\xE1t." });
+          const limit = Math.min(Number(req.query.limit) || 100, 500);
+          res.json(db.prepare("SELECT * FROM audit_log ORDER BY id DESC LIMIT ?").all(limit));
+        });
+        app.use(express.static(path.join("/", "..", "public"), { index: "index.html" }));
+        app.use((err, req, res, next) => {
+          console.error(err);
+          res.status(500).json({ error: "L\u1ED7i m\xE1y ch\u1EE7." });
+        });
+        return app;
+      }
+      module.exports = { createApp, compareAlerts, dueBucket };
+    }
+  });
+
+  // ../kfe/demo/entry.js
+  var require_entry = __commonJS({
+    "../kfe/demo/entry.js"() {
+      var { makeRes } = require_shims();
+      var STORE = "kf_demo_sqlite_v2";
+      var TOKEN = "kf_demo_token";
+      var PASSWORD = "demo";
+      var toB64 = (u8) => {
+        let s = "";
+        for (let i = 0; i < u8.length; i += 32768) s += String.fromCharCode(...u8.subarray(i, i + 32768));
+        return btoa(s);
+      };
+      var fromB64 = (b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0));
+      var ready = (async () => {
+        globalThis.__KF_SQL = await globalThis.initSqlJs({ locateFile: (f) => f });
+        try {
+          const saved = localStorage.getItem(STORE);
+          if (saved) globalThis.__KF_DB_BYTES = fromB64(saved);
+        } catch {
+        }
+        const { openDb } = require_db();
+        const { seed } = require_seed();
+        const { createApp } = require_app();
+        const db = openDb("demo");
+        seed(db, { password: PASSWORD });
+        const app = createApp(db);
+        const save = () => {
+          try {
+            localStorage.setItem(STORE, toB64(db.export()));
+          } catch (e) {
+            console.warn("Kh\xF4ng l\u01B0u \u0111\u01B0\u1EE3c d\u1EEF li\u1EC7u tr\xECnh di\u1EC5n", e);
+          }
+        };
+        save();
+        return { app, save };
+      })();
+      window.KF_DEMO = { password: PASSWORD };
+      window.DEMO_API = async function(path, opts = {}) {
+        if (path === "/api/demo/reset") {
+          localStorage.removeItem(STORE);
+          sessionStorage.removeItem(TOKEN);
+          return { ok: true };
+        }
+        const { app, save } = await ready;
+        const [p, qs] = path.split("?");
+        const headers = {};
+        for (const [k, v] of Object.entries(opts.headers || {})) headers[k.toLowerCase()] = v;
+        const tok = sessionStorage.getItem(TOKEN);
+        if (tok && !headers.authorization) headers.authorization = "Bearer " + tok;
+        const req = { method: opts.method || "GET", path: p, url: path, query: Object.fromEntries(new URLSearchParams(qs || "")), params: {}, body: opts.body || {}, headers, ip: "tr\xECnh duy\u1EC7t" };
+        const res = makeRes();
+        app.handle(req, res);
+        if (req.method !== "GET") save();
+        if (p === "/api/login" && res.statusCode === 200) sessionStorage.setItem(TOKEN, res.body.token);
+        if (p === "/api/logout") sessionStorage.removeItem(TOKEN);
+        if (res.statusCode >= 400) {
+          const err = new Error(res.body && res.body.error || "L\u1ED7i");
+          err.status = res.statusCode;
+          err.code = res.body && res.body.code;
+          if (res.statusCode === 401 && p === "/api/login") err.message += ` (B\u1EA3n tr\xECnh di\u1EC5n: m\u1EADt kh\u1EA9u l\xE0 "${PASSWORD}")`;
+          throw err;
+        }
+        return res.body == null ? null : JSON.parse(JSON.stringify(res.body));
+      };
+    }
+  });
+  require_entry();
+})();
