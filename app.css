@@ -169,7 +169,7 @@ table.cal tbody th{white-space:nowrap;background:#FAFBFC;width:90px}
 .vd input.vd-bad{border-color:var(--red)}
 .vd-btn{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:28px;height:28px;border:none;background:none;color:var(--muted);cursor:pointer;border-radius:4px;display:flex;align-items:center;justify-content:center}
 .vd-btn:hover{background:#EEF1F4;color:var(--navy)}
-.vd-pop{position:absolute;z-index:200;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 10px 30px rgba(8,44,70,.18);padding:10px;width:280px;font-size:13px}
+.vd-pop{position:fixed;z-index:1000;max-width:calc(100vw - 16px);background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 10px 30px rgba(8,44,70,.18);padding:10px;width:280px;font-size:13px}
 .vd-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
 .vd-head strong{color:var(--navy);font-size:14px}
 .vd-head button{width:30px;height:30px;border:1px solid var(--line);background:#fff;border-radius:6px;cursor:pointer;font-size:16px}
@@ -183,3 +183,6 @@ table.cal tbody th{white-space:nowrap;background:#FAFBFC;width:90px}
 .vd-days button.on,.vd-months button.on{background:var(--blue);color:#fff;font-weight:600}
 .vd-foot{display:flex;justify-content:space-between;margin-top:8px;border-top:1px solid #EEF1F4;padding-top:8px}
 .vd-foot button{border:none;background:none;color:var(--blue);cursor:pointer;font:inherit;padding:4px 6px}
+.vd-time{display:flex;align-items:center;gap:8px;margin-top:8px}
+.vd-time input{width:80px;height:32px}
+.vd-time button{margin-left:auto;height:32px;padding:0 12px;border:1px solid var(--blue);background:var(--blue);color:#fff;border-radius:6px;cursor:pointer}
