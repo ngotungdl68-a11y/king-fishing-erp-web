@@ -4,9 +4,10 @@
 
 const FIELD_LABELS = {
   code: 'Mã', name: 'Tên', unit: 'Đơn vị', group_name: 'Nhóm', min_stock: 'Tồn tối thiểu', unit_price: 'Đơn giá',
-  department_id: 'Bộ phận', manager_id: 'Người phụ trách', warehouse_id: 'Kho', workshop_id: 'Xưởng', is_oem: 'Khách OEM', brand_id: 'Thương hiệu'
+  department_id: 'Bộ phận', manager_id: 'Người phụ trách', warehouse_id: 'Kho', workshop_id: 'Xưởng', is_oem: 'Khách OEM', brand_id: 'Thương hiệu',
+  leader_id: 'Tổ trưởng', scope_note: 'Phạm vi công việc'
 };
-const REF_SOURCE = { department_id: 'departments', workshop_id: 'workshops', warehouse_id: 'warehouses', brand_id: 'brands', manager_id: 'people' };
+const REF_SOURCE = { department_id: 'departments', workshop_id: 'workshops', warehouse_id: 'warehouses', brand_id: 'brands', manager_id: 'people', leader_id: 'people' };
 const MOVE_STATUS = { cho_ky_nhan: ['Chờ ký nhận', 'p1'], da_ky_nhan: ['Đã ký nhận', 'ok'], da_huy: ['Đã hủy', 'off'] };
 
 function put(root, ...kids) { root.replaceChildren(...kids.flat().filter(k => k != null && k !== false)); }
@@ -83,7 +84,25 @@ async function pageCatalog(root) {
           canEdit ? h('td', { 'data-label': 'Thao tác' }, h('div', { style: 'display:flex;gap:6px' },
             h('button', { class: 'btn', type: 'button', onclick: () => { buildForm(r); window.scrollTo({ top: 0, behavior: 'smooth' }); } }, 'Sửa'),
             h('button', { class: 'btn', type: 'button', onclick: toggle(r) }, r.active ? 'Ngừng' : 'Dùng lại'))) : null)))))),
-    rows.length ? null : h('p', { class: 'empty' }, 'Chưa có dữ liệu.'));
+    rows.length ? null : h('p', { class: 'empty' }, 'Chưa có dữ liệu.'),
+    cat.key === 'teams' ? await teamMembersCard() : null);
+}
+
+// Nhân sự theo tổ: một người có thể thuộc nhiều tổ theo thời gian; kết thúc phân bổ thay vì xóa (giữ lịch sử)
+async function teamMembersCard() {
+  const [teams, people] = await Promise.all([api('/api/production/teams'), api('/api/people')]);
+  const can = state.me.actions.includes('manage_catalog') || (state.me.actions.includes('submit') && !state.me.teamId);
+  const f = h('form', { class: 'form-grid' }, field('Tổ', select('team', teams.map(t => [t.id, `${t.workshop_code} · ${t.name}`]))), field('Nhân viên', select('user_id', people.map(p => [p.id, p.full_name]))),
+    field('Từ ngày', h('input', { name: 'valid_from', type: 'date', value: new Date().toISOString().slice(0, 10) })), field('Đến ngày (để trống = chưa hết)', h('input', { name: 'valid_to', type: 'date' })),
+    h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Phân bổ vào tổ')));
+  f.addEventListener('submit', async (e) => { e.preventDefault(); const v = Object.fromEntries(new FormData(f)); try { await api(`/api/production/teams/${v.team}/members`, { method: 'POST', key: newKey(), body: v }); toast('Đã phân bổ'); render(); } catch (err) { toast(err.message, true); } });
+  const end = (t, m) => async () => { try { await api(`/api/production/teams/${t.id}/members/${m.id}/end`, { method: 'POST', key: newKey(), body: {} }); toast('Đã kết thúc phân bổ'); render(); } catch (err) { toast(err.message, true); } };
+  return h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Nhân sự theo tổ'), h('span', { class: 'muted small' }, 'Tổ thuộc xưởng; công đoạn là bước kỹ thuật, không đồng nhất với tổ')),
+    can ? f : null,
+    h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Xưởng', 'Tổ', 'Tổ trưởng', 'Thành viên đang hiệu lực', 'Đã kết thúc'].map(x => h('th', { scope: 'col' }, x)))),
+      h('tbody', {}, teams.map(t => h('tr', {}, h('td', { 'data-label': 'Xưởng' }, `${t.workshop_code} · ${t.workshop_name}`), h('td', { 'data-label': 'Tổ' }, h('strong', {}, `${t.code} · ${t.name}`)), h('td', { 'data-label': 'Tổ trưởng' }, t.leader_name || '—'),
+        h('td', { 'data-label': 'Đang hiệu lực' }, h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px' }, t.members.filter(m => m.active).map(m => h('span', { class: 'chip', style: 'display:inline-flex;align-items:center;gap:6px' }, m.full_name, can ? h('button', { class: 'btn link', type: 'button', style: 'height:auto;padding:0', title: 'Kết thúc phân bổ', onclick: end(t, m) }, '×') : null)))),
+        h('td', { class: 'muted small', 'data-label': 'Đã kết thúc' }, t.members.filter(m => !m.active).map(m => `${m.full_name} (đến ${m.valid_to})`).join(', ') || '—')))))));
 }
 
 // ---------- Tài khoản & phân quyền ----------
@@ -167,9 +186,20 @@ let stockTab = null;
 async function pageStock(root) {
   // Nhân viên sản xuất: mở thẳng danh sách phiếu cần ký nhận
   if (!stockTab) stockTab = state.me.role === 'nhan_vien' ? 'phieu' : 'ton';
-  const tabs = h('div', { class: 'tabs', role: 'tablist' }, [['ton', 'Tồn kho'], ['phieu', 'Phiếu nhập / xuất']].map(([k, l]) =>
+  const tabs = h('div', { class: 'tabs', role: 'tablist' }, [['ton', 'Tồn vật tư'], ['tp', 'Tồn thành phẩm'], ['phieu', 'Phiếu nhập / xuất']].map(([k, l]) =>
     h('button', { type: 'button', role: 'tab', class: 'tab' + (stockTab === k ? ' on' : ''), onclick: () => { stockTab = k; render(); } }, l)));
 
+  // Kho thành phẩm: dùng chung phiếu "Yêu cầu nhập thành phẩm" đã được kho xác nhận (nhóm 02 ↔ nhóm 04), không lập phiếu lần hai
+  if (stockTab === 'tp') {
+    const rows = await api('/api/stock/fg-balance');
+    put(root, tabs, h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Tồn thành phẩm'), h('span', { class: 'muted small' }, 'Chỉ hàng đạt QC, đã được kho xác nhận nhập. Hàng OEM thuộc khách, không khả dụng bán. Bán thành phẩm xem tại nhóm 02 · mục 07.')),
+      h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Kho', 'SKU', 'Sản phẩm', 'ĐVT', 'Thương hiệu', 'Đã nhập (tồn)', 'Hàng OEM của khách', 'Khả dụng bán', 'Số phiếu'].map(x => h('th', { scope: 'col' }, x)))),
+        h('tbody', {}, rows.map(r => h('tr', {}, h('td', { 'data-label': 'Kho' }, r.warehouse_code), h('td', { 'data-label': 'SKU' }, h('strong', {}, r.sku_code)), h('td', { 'data-label': 'Sản phẩm' }, r.sku_name), h('td', { 'data-label': 'ĐVT' }, r.unit),
+          h('td', { 'data-label': 'Thương hiệu' }, r.brand_name || '—'), h('td', { class: 'num', 'data-label': 'Tồn' }, r.on_hand.toLocaleString('vi-VN')),
+          h('td', { class: 'num', 'data-label': 'OEM' }, r.oem_owned ? `${r.oem_owned.toLocaleString('vi-VN')} (${r.oem_customers || ''})` : '0'), h('td', { class: 'num', 'data-label': 'Khả dụng bán' }, h('strong', {}, r.available_sale.toLocaleString('vi-VN'))),
+          h('td', { class: 'num', 'data-label': 'Số phiếu' }, r.receipts)))))), rows.length ? null : h('p', { class: 'empty' }, 'Chưa có thành phẩm nhập kho trong phạm vi được cấp.')));
+    return;
+  }
   if (stockTab === 'ton') {
     const rows = await api('/api/stock/balance');
     const money = rows.some(r => 'amount' in r);

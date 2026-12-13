@@ -26,7 +26,22 @@ const DEFAULT_PREFS = { collapsed: false, kpiOpen: true, density: 1, hidden: [],
 function prefsKey() { return 'kf_prefs_' + (state.me ? state.me.user.username : ''); }
 function loadPrefs() { try { return Object.assign({}, DEFAULT_PREFS, JSON.parse(localStorage.getItem(prefsKey()) || '{}')); } catch { return { ...DEFAULT_PREFS }; } }
 let prefs = { ...DEFAULT_PREFS };
-function savePrefs() { try { localStorage.setItem(prefsKey(), JSON.stringify(prefs)); } catch {} }
+// Lưu cấu hình theo tài khoản trên máy chủ (V2.3 mục 3); bản cục bộ chỉ để mở nhanh
+function savePrefs() {
+  try { localStorage.setItem(prefsKey(), JSON.stringify(prefs)); } catch {}
+  clearTimeout(savePrefs._t);
+  savePrefs._t = setTimeout(() => { api('/api/prefs/ui', { method: 'PUT', body: { value: prefs } }).catch(() => {}); }, 600);
+}
+async function loadServerPrefs() {
+  try { const all = await api('/api/prefs'); if (all && all.ui) prefs = Object.assign({}, DEFAULT_PREFS, all.ui); state.serverPrefs = all || {}; } catch { state.serverPrefs = {}; }
+}
+// Bộ lọc/cột của từng màn hình, lưu theo tài khoản
+function screenPrefs(key) { return (state.serverPrefs || {})[key] || {}; }
+function saveScreenPrefs(key, value) {
+  state.serverPrefs = state.serverPrefs || {}; state.serverPrefs[key] = value;
+  clearTimeout(saveScreenPrefs['_' + key]);
+  saveScreenPrefs['_' + key] = setTimeout(() => api('/api/prefs/' + key, { method: 'PUT', body: { value } }).catch(() => {}), 500);
+}
 
 function toast(msg, err) {
   const t = $('#toast'); t.textContent = msg; t.className = 'toast' + (err ? ' err' : ''); t.hidden = false;
@@ -64,8 +79,18 @@ const svg = (d, s = 18) => h('span', { html: `<svg width="${s}" height="${s}" vi
 // 12 nhóm theo đề xuất V2.2 (tên các nhóm ngoài 02 chờ chủ doanh nghiệp xác nhận)
 const MENU = [
   { label: '01. Tổng quan', icon: I.home, subs: [['Bảng điều hành', 'dieu-hanh'], ['Cảnh báo & nhắc việc', 'canh-bao'], ['Phê duyệt chờ xử lý', 'phe-duyet'], ['Lịch công việc', 'lich']] },
-  { label: '02. Kế hoạch & Sản xuất', icon: I.cal, subs: [['Kế hoạch sản xuất', 'ke-hoach'], ['Lệnh sản xuất', 'lenh-sx'], ['Lịch sản xuất', 'lich-sx'], ['Yêu cầu cấp vật tư', 'cap-vat-tu'],
-    ['Phân công sản xuất', 'phan-cong'], ['Báo cáo sản lượng', 'bao-cao-sl'], ['Yêu cầu nhập thành phẩm', 'nhap-tp'], ['Tiến độ sản xuất', 'tien-do'], ['Thống kê sản xuất', 'thong-ke']] },
+  // Nhóm 02 theo V2.3: 10 mục con, mỗi mục hai dòng (tên + mô tả đúng bảng mục 2 của đặc tả). Không có menu "Thành phẩm" riêng.
+  { label: '02. Kế hoạch & Sản xuất', desc: 'Lập kế hoạch và điều hành sản xuất', icon: I.cal, subs: [
+    ['Kế hoạch sản xuất', 'ke-hoach', 'Sản xuất mặt hàng gì, bao nhiêu, khi nào'],
+    ['Lệnh sản xuất', 'lenh-sx', 'Lập và quản lý từng lệnh sản xuất'],
+    ['Lịch sản xuất', 'lich-sx', 'Sắp xếp lịch theo từng xưởng, từng tổ'],
+    ['Yêu cầu cấp vật tư', 'cap-vat-tu', 'Đề nghị kho cấp nguyên vật liệu'],
+    ['Phân công sản xuất', 'phan-cong', 'Giao việc cho từng tổ, từng nhân viên'],
+    ['Báo cáo sản lượng', 'bao-cao-sl', 'Ghi nhận số lượng sản xuất thực tế'],
+    ['Quản lý bán thành phẩm', 'ban-thanh-pham', 'Theo dõi hàng chưa hoàn thiện'],
+    ['Yêu cầu nhập thành phẩm', 'nhap-tp', 'Bàn giao sản phẩm đạt chất lượng về kho'],
+    ['Tiến độ sản xuất', 'tien-do', 'Theo dõi tiến độ từng tổ, từng lệnh'],
+    ['Thống kê sản xuất', 'thong-ke', 'Tổng hợp kết quả ngày, tuần, tháng']] },
   { label: '03. Sản phẩm & Nguyên vật liệu', icon: I.clip, route: 'san-pham' },
   { label: '04. Kho & Vật tư sản xuất', icon: I.box, route: 'kho' },
   { label: '05. Chất lượng & Hao hụt', icon: I.shield, route: 'qc' },
@@ -78,13 +103,13 @@ const MENU = [
   { label: '12. Hệ thống & Cài đặt', icon: I.lock, subs: [['Danh mục nền', 'danh-muc'], ['Tài khoản & phân quyền', 'tai-khoan'], ['Ủy quyền phê duyệt', 'uy-quyen'], ['Nhật ký kiểm soát', 'nhat-ky']] }
 ];
 const TITLES = { 'kho': 'Kho & Vật tư sản xuất', 'danh-muc': 'Danh mục nền', 'tai-khoan': 'Tài khoản & phân quyền', 'doi-mat-khau': 'Đổi mật khẩu', 'canh-bao': 'Cảnh báo & nhắc việc', 'phe-duyet': 'Phê duyệt chờ xử lý', 'uy-quyen': 'Ủy quyền phê duyệt', 'nhat-ky': 'Nhật ký kiểm soát',
-  'giao-viec': 'Nhân sự & Đào tạo', 'san-luong': 'Sản lượng & Tiền công', 'ky-ke-toan': 'Kế toán & Báo cáo', 'san-pham': 'Sản phẩm & Nguyên vật liệu', 'bao-loi': 'Báo lỗi QC' };
+  'ban-thanh-pham': 'Quản lý bán thành phẩm', 'giao-viec': 'Nhân sự & Đào tạo', 'san-luong': 'Sản lượng & Tiền công', 'ky-ke-toan': 'Kế toán & Báo cáo', 'san-pham': 'Sản phẩm & Nguyên vật liệu', 'bao-loi': 'Báo lỗi QC' };
 
 // Thanh thao tác dưới cùng trên điện thoại, theo vai trò (V2.1 mục 10, V2.2 mục 7)
 const BOTTOM = {
-  nhan_vien: [['Ký nhận VT', 'kho', I.sign], ['Báo cáo SL', 'bao-cao-sl', I.bar], ['Báo lỗi QC', 'bao-loi', I.shield], ['Việc của tôi', 'phan-cong', I.users]],
+  nhan_vien: [['Ký nhận VT', 'kho', I.sign], ['Báo cáo SL', 'bao-cao-sl', I.bar], ['Báo lỗi QC', 'bao-loi', I.shield], ['Bàn giao BTP', 'ban-thanh-pham', I.box], ['Việc của tôi', 'phan-cong', I.users]],
   quan_ly_xuong: [['Phân công', 'phan-cong', I.users], ['Cấp vật tư', 'cap-vat-tu', I.box], ['Nghiệm thu', 'bao-cao-sl', I.ok], ['Lệnh SX', 'lenh-sx', I.clip]],
-  qc: [['Nghiệm thu', 'bao-cao-sl', I.ok], ['Lệnh SX', 'lenh-sx', I.clip], ['Tiến độ', 'tien-do', I.bar], ['Cảnh báo', 'canh-bao', I.bell]],
+  qc: [['Nghiệm thu', 'bao-cao-sl', I.ok], ['Bán TP', 'ban-thanh-pham', I.box], ['Lệnh SX', 'lenh-sx', I.clip], ['Tiến độ', 'tien-do', I.bar], ['Cảnh báo', 'canh-bao', I.bell]],
   giam_doc: [['Cảnh báo', 'canh-bao', I.bell], ['Phê duyệt', 'phe-duyet', I.ok], ['Báo cáo', 'thong-ke', I.file], ['Lệnh SX', 'lenh-sx', I.clip]],
   kho: [['Cấp vật tư', 'cap-vat-tu', I.box], ['Nhập TP', 'nhap-tp', I.sign], ['Tồn kho', 'kho', I.bar], ['Cảnh báo', 'canh-bao', I.bell]],
   quan_tri: [['Tài khoản', 'tai-khoan', I.users], ['Danh mục', 'danh-muc', I.file], ['Cảnh báo', 'canh-bao', I.bell], ['Ủy quyền', 'uy-quyen', I.lock]],
@@ -94,13 +119,20 @@ const BOTTOM = {
 
 function route() { return (location.hash.replace(/^#\/?/, '') || 'canh-bao').split('?')[0]; }
 
+// Menu hai dòng: tên + mô tả chữ nhỏ (khi có mô tả đã chốt). Nhóm có thể thu gọn/mở; trạng thái lưu theo tài khoản.
 function renderMenu() {
   const cur = route(), ul = $('#menu'); ul.replaceChildren();
+  prefs.openGroups = prefs.openGroups || {};
   for (const m of MENU) {
     const active = m.route === cur || (m.subs || []).some(s => s[1] === cur);
+    const open = m.subs && (prefs.openGroups[m.label] ?? active);
     const href = '#/' + (m.route || m.subs[0][1]);
-    ul.append(h('li', {}, h('a', { href, class: active ? 'on' : '', title: m.label }, svg(m.icon), h('span', {}, m.label)),
-      active && m.subs ? h('ul', { class: 'sub' }, m.subs.map(([l, r]) => h('li', {}, h('a', { href: '#/' + r, class: r === cur ? 'on' : '' }, l)))) : null));
+    const caption = h('span', { class: 'mtxt' }, h('span', { class: 'mname' }, m.label), m.desc ? h('small', { class: 'mdesc' }, m.desc) : null);
+    const toggle = m.subs ? h('button', { class: 'mfold', type: 'button', 'aria-label': open ? 'Thu gọn nhóm' : 'Mở nhóm', 'aria-expanded': open ? 'true' : 'false',
+      onclick: (e) => { e.preventDefault(); e.stopPropagation(); prefs.openGroups[m.label] = !open; savePrefs(); renderMenu(); } }, open ? '▾' : '▸') : null;
+    ul.append(h('li', {}, h('a', { href, class: (active ? 'on ' : '') + (m.desc ? 'two' : ''), title: m.label + (m.desc ? ' – ' + m.desc : '') }, svg(m.icon), caption, toggle),
+      open ? h('ul', { class: 'sub' }, m.subs.map(([l, r, d], i) => h('li', {}, h('a', { href: '#/' + r, class: (r === cur ? 'on ' : '') + (d ? 'two' : ''), title: d ? l + ' – ' + d : l },
+        h('span', { class: 'mtxt' }, h('span', { class: 'mname' }, (m.desc ? String(i + 1).padStart(2, '0') + '. ' : '') + l), d ? h('small', { class: 'mdesc' }, d) : null))))) : null));
   }
   const bb = $('#bottomBar'); bb.replaceChildren();
   for (const [l, r, d] of (BOTTOM[state.me.role] || BOTTOM._)) bb.append(h('a', { href: '#/' + r, class: r === cur ? 'on' : '' }, svg(d, 20), l));
@@ -325,7 +357,7 @@ function pageSoon(root, title) {
   root.replaceChildren(h('section', { class: 'card' }, h('p', { class: 'empty' }, `Phân hệ “${title}” sẽ triển khai sau khi bộ khung giao diện, phân quyền và logic kiểm soát dùng chung đạt kiểm thử (Quy chuẩn V2.1, mục 13).`)));
 }
 
-const PAGES = { 'ke-hoach': pagePlans, 'lenh-sx': pageOrders, 'lich-sx': pageSchedule, 'cap-vat-tu': pageMatRequests, 'phan-cong': pageAssign, 'bao-cao-sl': pageReports2, 'bao-loi': pageReports2, 'nhap-tp': pageFgReceipts, 'tien-do': pageProgress, 'thong-ke': pageStats, 'san-pham': pageProducts, 'phe-duyet': pageApprovalsAll, 'kho': pageStock, 'danh-muc': pageCatalog, 'tai-khoan': pageUsers, 'doi-mat-khau': pagePassword, 'canh-bao': pageAlerts, 'uy-quyen': pageDelegations, 'nhat-ky': pageAudit, 'giao-viec': pageTasks, 'san-luong': pageReports, 'ky-ke-toan': pagePeriods, 'dieu-hanh': pageAlerts };
+const PAGES = { 'ke-hoach': pagePlans, 'lenh-sx': pageOrders, 'lich-sx': pageSchedule, 'cap-vat-tu': pageMatRequests, 'phan-cong': pageAssign, 'bao-cao-sl': pageReports2, 'bao-loi': pageReports2, 'nhap-tp': pageFgReceipts, 'ban-thanh-pham': pageWip, 'tien-do': pageProgress, 'thong-ke': pageStats, 'san-pham': pageProducts, 'phe-duyet': pageApprovalsAll, 'kho': pageStock, 'danh-muc': pageCatalog, 'tai-khoan': pageUsers, 'doi-mat-khau': pagePassword, 'canh-bao': pageAlerts, 'uy-quyen': pageDelegations, 'nhat-ky': pageAudit, 'giao-viec': pageTasks, 'san-luong': pageReports, 'ky-ke-toan': pagePeriods, 'dieu-hanh': pageAlerts };
 
 async function render() {
   if (state.me && state.me.mustChangePassword && route() !== 'doi-mat-khau') { location.hash = '#/doi-mat-khau'; return; }
@@ -343,6 +375,7 @@ async function boot() {
   try { state.me = await api('/api/me'); } catch { return; }
   state.role = state.me.role; localStorage.setItem('kf_role', state.role);
   prefs = loadPrefs();
+  await loadServerPrefs();
   stockTab = null;
   $('#login').hidden = true; $('#shell').hidden = false;
   renderHeader();

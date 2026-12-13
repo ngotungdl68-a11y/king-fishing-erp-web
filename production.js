@@ -1,5 +1,5 @@
 'use strict';
-// Giao diện phân hệ 02. Kế hoạch & Sản xuất (đặc tả V2.2) và trang SKU/BOM (nhóm 03).
+// Giao diện phân hệ 02. Kế hoạch & Sản xuất (đặc tả V2.3: 10 mục con, xưởng–tổ, bán thành phẩm) và trang SKU/BOM (nhóm 03).
 // Dùng chung h(), api(), toast(), state, prefs, savePrefs, newKey, render, field(), select(), put() từ app.js / modules.js.
 
 const nf = (n) => n == null ? '' : Number(n).toLocaleString('vi-VN');
@@ -40,9 +40,16 @@ function openPanel(title, build) {
 }
 
 // ---------- 02. Lệnh sản xuất ----------
-const of = { q: '', workshop: '', brand: '', priority: '', due: '', manager: '', type: '', tab: '', page: 1, pageSize: 20 };
+const of = { q: '', workshop: '', team: '', brand: '', priority: '', due: '', manager: '', type: '', tab: '', page: 1, pageSize: 20 };
+const teamName = (o) => o.team_name || '';
+const wsTeam = (o) => h('div', {}, wtag(o.workshop_code), o.team_name ? h('div', { class: 'muted small' }, o.team_name) : null);
 const sel = new Set();
-const OPT_COLS = [['brand_name', 'Thương hiệu'], ['customer_name', 'Khách OEM'], ['contract_code', 'Mã hợp đồng'], ['priority_label', 'Ưu tiên'], ['defect', 'Số lỗi'], ['wip', 'Bán thành phẩm'], ['created_at', 'Ngày lập']];
+// Cột mở rộng (V2.3 mục 7): thương hiệu, OEM, máy, công đoạn/SOP, số lỗi, NVL, bán thành phẩm, ưu tiên
+const OPT_COLS = [['brand_name', 'Thương hiệu'], ['customer_name', 'Khách OEM'], ['contract_code', 'Mã hợp đồng'], ['machine_params', 'Máy / thông số'], ['sop_version', 'SOP / công đoạn'],
+  ['defect', 'Số lỗi'], ['nvl', 'NVL'], ['wip', 'Bán thành phẩm'], ['priority_label', 'Ưu tiên'], ['created_at', 'Ngày lập']];
+// Cột mặc định có thể ẩn (trừ Mã lệnh, Trạng thái, Thao tác)
+const HIDEABLE = [['sku', 'Sản phẩm/SKU'], ['workshop', 'Xưởng/Tổ'], ['unit', 'ĐVT'], ['plan', 'Kế hoạch'], ['qc', 'Đạt QC'], ['imp', 'Đã nhập kho'], ['miss', 'Còn thiếu đạt QC'],
+  ['wait', 'Còn chờ nhập kho'], ['due', 'Hạn hoàn thành'], ['mgr', 'Phụ trách'], ['prog', 'Tiến độ']];
 
 async function pageOrders(root) {
   const m = await meta();
@@ -68,32 +75,37 @@ async function pageOrders(root) {
   const filters = h('section', { class: 'card filters', 'aria-label': 'Bộ lọc' },
     h('label', { class: 'grow' }, 'Tìm kiếm', search),
     h('label', {}, 'Xưởng', s('workshop', [['', 'Tất cả']].concat((await api('/api/workshops')).map(w => [w.code, `${w.code} · ${w.name}`])))),
+    h('label', {}, 'Tổ', s('team', [['', 'Tất cả']].concat(m.teams.filter(t => !of.workshop || t.workshop_code === of.workshop).map(t => [t.id, t.name])))),
     h('label', {}, 'Thương hiệu', s('brand', [['', 'Tất cả']].concat(m.brands.map(b => [b.id, b.name])))),
     h('label', {}, 'Ưu tiên', s('priority', [['', 'Tất cả'], ['1', 'Khẩn'], ['2', 'Cao'], ['3', 'Bình thường']])),
     h('label', {}, 'Hạn hoàn thành', s('due', [['', 'Tất cả'], ['qua_han', 'Quá hạn'], ['7_ngay', '7 ngày tới']])),
     h('label', {}, 'Phụ trách', s('manager', [['', 'Tất cả']].concat(m.managers.map(u => [u.id, u.full_name])))),
     h('label', {}, 'Loại', s('type', [['', 'Tất cả'], ['noi_bo', 'Nội bộ'], ['oem', 'OEM']])),
-    h('button', { class: 'btn', type: 'button', onclick: () => { Object.assign(of, { q: '', workshop: '', brand: '', priority: '', due: '', manager: '', type: '', tab: '', page: 1 }); sel.clear(); re(); } }, 'Xóa lọc'),
+    h('button', { class: 'btn', type: 'button', onclick: () => { Object.assign(of, { q: '', workshop: '', team: '', brand: '', priority: '', due: '', manager: '', type: '', tab: '', page: 1 }); sel.clear(); re(); } }, 'Xóa lọc'),
     h('button', { class: 'btn', type: 'button', onclick: re }, 'Làm mới'),
     h('button', { class: 'btn', type: 'button', onclick: () => { const n = prompt('Tên bộ lọc:', 'Lọc lệnh ' + ((prefs.ordFilters || []).length + 1)); if (!n) return; prefs.ordFilters = (prefs.ordFilters || []).concat([{ name: n, f: { ...of, page: 1 } }]); savePrefs(); re(); } }, 'Lưu lọc'),
     canDo('export') ? h('button', { class: 'btn', type: 'button', onclick: async () => { try { const csv = await api('/api/production/orders/export.csv?' + new URLSearchParams(of)); const a = h('a', { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })), download: 'lenh-san-xuat.csv' }); document.body.append(a); a.click(); a.remove(); } catch (e) { toast(e.message, true); } } }, 'Xuất Excel (CSV)') : null,
     (prefs.ordFilters || []).length ? h('div', { class: 'saved' }, 'Bộ lọc đã lưu:', prefs.ordFilters.map(x => h('button', { class: 'chip', type: 'button', onclick: () => { Object.assign(of, x.f); re(); } }, x.name))) : null);
 
   let colPanel = null;
-  const cols = [['code', 'Mã lệnh'], ['sku', 'Sản phẩm / SKU'], ['workshop', 'Xưởng'], ['unit', 'ĐVT'], ['plan', 'Kế hoạch'], ['qc', 'Đạt QC'], ['imp', 'Đã nhập kho'], ['miss', 'Còn thiếu đạt QC'],
-    ['wait', 'Còn chờ nhập kho'], ['due', 'Hạn hoàn thành'], ['mgr', 'Người phụ trách'], ['prog', 'Tiến độ (QC/KH)']].concat(OPT_COLS.filter(c => shown.has(c[0]))).concat([['status', 'Trạng thái']]);
+  const hidden = new Set(prefs.ordHidden || []);
+  const cols = [['code', 'Mã lệnh'], ['sku', 'Sản phẩm / SKU'], ['workshop', 'Xưởng / Tổ'], ['unit', 'ĐVT'], ['plan', 'Kế hoạch'], ['qc', 'Đạt QC'], ['imp', 'Đã nhập kho'], ['miss', 'Còn thiếu đạt QC'],
+    ['wait', 'Còn chờ nhập kho'], ['due', 'Hạn hoàn thành'], ['mgr', 'Phụ trách'], ['prog', 'Tiến độ (QC/KH)']].filter(c => !hidden.has(c[0]))
+    .concat(OPT_COLS.filter(c => shown.has(c[0]))).concat([['status', 'Trạng thái'], ['act', 'Thao tác']]);
   const cell = (o, c) => {
     const td = (x, cls) => h('td', { class: cls || '', 'data-label': c[1] }, x);
     switch (c[0]) {
       case 'code': return td(h('a', { href: '#', onclick: (e) => { e.preventDefault(); orderPanel(o.id); } }, h('strong', {}, o.code)));
       case 'sku': return td(h('div', {}, o.sku_name, h('div', { class: 'muted small' }, o.sku_code + (o.order_type === 'oem' ? ' · OEM' : ''))), 'wrap');
-      case 'workshop': return td(wtag(o.workshop_code));
+      case 'workshop': return td(wsTeam(o));
+      case 'act': return td(h('button', { class: 'btn', type: 'button', onclick: () => orderPanel(o.id) }, 'Xem / xử lý'));
+      case 'nvl': return td(o.status === 'cho_vat_tu' ? h('span', { class: 'risk nguy_co' }, 'Chờ vật tư') : h('span', { class: 'muted small' }, 'Đã cấp'));
       case 'unit': return td(o.unit);
       case 'plan': return td(nf(o.plan_qty), 'num'); case 'qc': return td(nf(o.qc_pass), 'num'); case 'imp': return td(nf(o.imported), 'num');
       case 'miss': return td(nf(o.missing_qc), 'num'); case 'wait': return td(nf(o.waiting_import), 'num');
       case 'due': return td(dueCell2(o)); case 'mgr': return td(o.manager_name || '');
       case 'prog': return td(progressBar(o)); case 'status': return td(stPill(o));
-      case 'defect': return td(nf(o.defect), 'num'); case 'wip': return td(nf(o.wip), 'num'); case 'created_at': return td(dmy(o.created_at.slice(0, 10)));
+      case 'defect': return td(nf(o.defect), 'num'); case 'wip': return td(h('div', {}, nf(o.wip_lots + o.wip_transit), o.wip_hold ? h('div', { class: 'muted small' }, 'Giữ/lỗi ' + nf(o.wip_hold)) : null), 'num'); case 'created_at': return td(dmy(o.created_at.slice(0, 10)));
       default: return td(o[c[0]] ?? '');
     }
   };
@@ -130,7 +142,9 @@ async function pageOrders(root) {
     h('div', { class: 'card-head' }, h('span', { class: 'muted small', style: 'flex:1 1 260px' }, 'Còn thiếu đạt QC = max(0, kế hoạch − đạt QC) · Còn chờ nhập kho = max(0, đạt QC − đã nhập) · Tiến độ = đạt QC / kế hoạch'),
       h('div', { class: 'seg', role: 'group', 'aria-label': 'Mật độ bảng' }, ['Gọn', 'Vừa', 'Rộng'].map((l, i) => h('button', { type: 'button', class: prefs.density === i ? 'on' : '', onclick: () => { prefs.density = i; savePrefs(); document.documentElement.style.setProperty('--rowpad', ['5px', '9px', '13px'][i]); re(); } }, l))),
       h('button', { class: 'btn', type: 'button', onclick: () => { colPanel.hidden = !colPanel.hidden; } }, 'Cột tùy chọn')),
-    colPanel = h('div', { class: 'colpanel', hidden: true }, h('p', { class: 'muted small', style: 'margin:0 4px 6px' }, 'Thêm cột tùy chọn'),
+    colPanel = h('div', { class: 'colpanel', hidden: true }, h('p', { class: 'muted small', style: 'margin:0 4px 6px' }, 'Cột mặc định (bỏ chọn để ẩn) · lưu theo tài khoản'),
+      HIDEABLE.map(([key, label]) => h('div', {}, h('input', { type: 'checkbox', id: 'hc-' + key, checked: !hidden.has(key), onchange: () => { const x = new Set(prefs.ordHidden || []); x.has(key) ? x.delete(key) : x.add(key); prefs.ordHidden = [...x]; savePrefs(); re(); } }), h('label', { for: 'hc-' + key }, label))),
+      h('p', { class: 'muted small', style: 'margin:8px 4px 6px' }, 'Cột mở rộng'),
       OPT_COLS.map(([key, label]) => h('div', {}, h('input', { type: 'checkbox', id: 'oc-' + key, checked: shown.has(key), onchange: () => { const x = new Set(prefs.ordCols || []); x.has(key) ? x.delete(key) : x.add(key); prefs.ordCols = [...x]; savePrefs(); re(); } }), h('label', { for: 'oc-' + key }, label)))),
     h('div', { class: 'scroll' }, table), data.items.length ? null : h('p', { class: 'empty' }, 'Không có lệnh trong phạm vi và bộ lọc hiện tại.'), pager);
   document.documentElement.style.setProperty('--rowpad', ['5px', '9px', '13px'][prefs.density]);
@@ -143,6 +157,7 @@ async function createOrderPanel(prefill = {}) {
     const f = h('form', { class: 'form-grid' },
       field('SKU (chỉ SKU có BOM đã duyệt)', select('sku_id', m.skus.filter(k => k.bom_id).map(k => [k.id, `${k.code} · ${k.name}`]), prefill.sku_id)),
       field('Xưởng', select('workshop_id', ws.map(w => [w.id, `${w.code} · ${w.name}`]))),
+      field('Tổ chủ trì', select('team_id', [['', '— Chưa gắn tổ —']].concat(m.teams.map(t => [t.id, `${t.workshop_code} · ${t.name}`])), state.me.teamId || '')),
       field('Số lượng kế hoạch', h('input', { name: 'plan_qty', type: 'number', min: 1, required: true, value: prefill.plan_qty || '' })),
       field('Ngày bắt đầu', h('input', { name: 'start_date', type: 'date' })),
       field('Hạn hoàn thành', h('input', { name: 'due_date', type: 'date', required: true })),
@@ -151,6 +166,8 @@ async function createOrderPanel(prefill = {}) {
       field('Loại sản xuất', select('order_type', [['noi_bo', 'Nội bộ'], ['oem', 'OEM']])),
       field('Khách OEM', select('customer_id', [['', '— Không —']].concat(m.customers.map(c => [c.id, c.name])))),
       field('Mã hợp đồng', h('input', { name: 'contract_code' })),
+      field('Phiên bản SOP / quy trình', h('input', { name: 'sop_version', placeholder: 'VD: SOP-PHAO-v2' })),
+      field('Máy / thông số máy', h('input', { name: 'machine_params', placeholder: 'VD: Máy sơn MS-01, 2 lớp' })),
       field('Ghi chú', h('input', { name: 'note' })),
       h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn create', type: 'submit' }, 'Lưu lệnh nháp')));
     f.addEventListener('submit', async (e) => {
@@ -188,13 +205,16 @@ function orderPanel(id) {
         s && s.status === 'cho_duyet' && s.submitted_by !== state.me.user.id && (canDo('approve') || canDo('check')) ? [
           h('button', { class: 'btn primary', type: 'button', onclick: async (e) => { if (await tx(e.currentTarget, `/api/production/settlements/${s.id}/decide`, { approve: true }, 'Đã duyệt quyết toán')) again(); } }, 'Duyệt quyết toán'),
           h('button', { class: 'btn danger', type: 'button', onclick: async (e) => { const n = prompt('Lý do không duyệt:'); if (!n) return; if (await tx(e.currentTarget, `/api/production/settlements/${s.id}/decide`, { approve: false, note: n }, 'Đã trả lại quyết toán')) again(); } }, 'Không duyệt')] : null),
-      h('div', { class: 'dl' }, [['Xưởng', o.workshop_code], ['Thương hiệu', o.brand_name || '—'], ['Loại', o.order_type === 'oem' ? `OEM · ${o.customer_name}` : 'Nội bộ'], ['Hợp đồng', o.contract_code || '—'],
+      h('div', { class: 'dl' }, [['Xưởng', `${o.workshop_code} · ${o.workshop_name || ''}`], ['Tổ', o.team_name || '—'], ['ĐVT', o.unit], ['SOP / quy trình', o.sop_version || '—'], ['Máy / thông số', o.machine_params || '—'], ['Thương hiệu', o.brand_name || '—'], ['Loại', o.order_type === 'oem' ? `OEM · ${o.customer_name}` : 'Nội bộ'], ['Hợp đồng', o.contract_code || '—'],
         ['Bắt đầu', dmy(o.start_date) || '—'], ['Hạn hoàn thành', dmy(o.due_date) || '—'], ['Phụ trách', o.manager_name || '—'], ['Ưu tiên', o.priority_label]].map(([a, b]) => h('div', {}, h('span', {}, a), b))),
       h('section', { class: 'card' }, h('div', { class: 'kpis' }, [['Kế hoạch', o.plan_qty], ['Đạt QC', o.qc_pass], ['Đã nhập kho', o.imported], ['Còn thiếu đạt QC', o.missing_qc], ['Còn chờ nhập kho', o.waiting_import], ['Lỗi', o.defect]]
         .map(([l, v]) => h('div', { class: 'kpi' }, h('span', { class: 'muted small' }, l), h('b', {}, nf(v))))), h('div', { style: 'padding:8px 14px' }, progressBar(o), dueCell2(o))),
       section('Vật tư theo BOM', ['Vật tư', 'Định mức', 'Đã nhận', 'Đang giao', 'Chênh lệch chờ xử lý'], d.materials.map(x => [`${x.code} · ${x.name}`, `${nf(x.need)} ${x.unit}`, nf(x.received), nf(x.pending), x.open_diff ? h('span', { class: 'risk qua_han' }, nf(x.open_diff)) : '—'])),
       section('Yêu cầu cấp vật tư', ['Số', 'Người lập', 'Trạng thái'], d.requests.map(q => [q.code, q.created_by_name, REQ_STATUS[q.status] || q.status])),
       section('Phân công', ['Số', 'Công đoạn', 'Người làm', 'Sản lượng giao', 'Trạng thái'], d.tasks.map(t => [t.code, t.stage_name, t.assignee_name, nf(t.target_qty), t.status === 'da_ky_nhan' ? 'Đã nhận việc' : 'Chờ nhận việc'])),
+      section('Bán thành phẩm đang tồn', ['Lô', 'Công đoạn đã xong', 'Tổ / người giữ', 'Số lượng', 'Tình trạng', 'Tồn (ngày)'], (d.wip || []).map(l => [
+        h('a', { href: '#', onclick: (e) => { e.preventDefault(); lotPanel(l.id); } }, l.code), l.stage_name, `${l.team_name || '—'} · ${l.holder_name || ''}`, nf(l.qty), qcPill(l.qc_status), nf(Math.floor((Date.now() - Date.parse(l.created_at)) / 864e5))]),
+        `Đang bàn giao: ${nf(o.wip_transit)} · Không tính vào thành phẩm`),
       section('Báo cáo sản lượng', ['Số', 'Công đoạn', 'Người báo cáo', 'Thực hiện', 'BTP', 'Lỗi', 'Đạt QC', 'Trạng thái'], d.reports.map(r => [r.code, r.stage_name + (r.is_final ? ' (cuối)' : ''), r.reported_by_name, nf(r.quantity), nf(r.qty_wip), nf(r.qty_defect), r.qc_pass == null ? '—' : nf(r.qc_pass), REP_STATUS[r.status] || r.status])),
       section('Nhập thành phẩm', ['Số', 'Đề nghị', 'Thực nhận', 'Trạng thái'], d.receipts.map(f => [f.code, nf(f.requested_qty), f.received_qty == null ? '—' : nf(f.received_qty), FG_STATUS[f.status] || f.status])),
       s ? section('Quyết toán vật tư', ['Vật tư', 'Đã nhận', 'Định mức theo đạt QC', 'Chênh lệch'], JSON.parse(s.lines || '[]').map(l => [l.material, nf(l.da_nhan), nf(l.dinh_muc_theo_dat_qc), nf(l.chenh_lech)]), `${QT_STATUS[s.status]}${s.explanation ? ' · Giải trình: ' + s.explanation : ''}`) : null,
@@ -203,7 +223,9 @@ function orderPanel(id) {
 }
 const REQ_STATUS = { cho_kho: 'Chờ kho giao', dang_ban_giao: 'Đang bàn giao', da_nhan_du: 'Đã nhận đủ', nhan_thieu: 'Nhận thiếu', nhan_mot_phan: 'Nhận một phần', tu_choi: 'Từ chối', huy: 'Hủy' };
 const REP_STATUS = { cho_nghiem_thu: 'Chờ QC/nghiệm thu', da_nghiem_thu: 'Đã nghiệm thu', tra_lai: 'Trả lại' };
-const FG_STATUS = { cho_kho_xac_nhan: 'Chờ kho xác nhận', da_nhap: 'Đã nhập', nhap_thieu: 'Nhập thiếu', tu_choi: 'Kho từ chối' };
+const FG_STATUS = { cho_kho_xac_nhan: 'Chờ kho xác nhận', nhap_mot_phan: 'Đã nhập một phần', da_nhap: 'Đã nhập đủ', nhap_thieu: 'Nhập thiếu', tu_choi: 'Kho từ chối' };
+const QC_TXT = { dat: 'Đạt, chờ công đoạn sau', tam_giu: 'Tạm giữ', lam_lai: 'Làm lại', loi: 'Lỗi chờ xử lý' };
+const qcPill = (q) => h('span', { class: 'pill qc-' + q }, QC_TXT[q] || q);
 const QT_STATUS = { cho_duyet: 'Chờ duyệt', da_duyet: 'Đã duyệt', tu_choi: 'Không duyệt' };
 const MOVE_ST = { cho_ky_nhan: 'Chờ nhận', da_ky_nhan: 'Đã nhận đủ', nhan_thieu: 'Nhận thiếu', tu_choi: 'Từ chối' };
 
@@ -221,15 +243,33 @@ async function ordersFor(tabs) {
 const orderOpts = (list) => list.map(o => [o.id, `${o.code} · ${o.sku_name} (${STATUS_SHORT(o)})`]);
 const STATUS_SHORT = (o) => `${o.status_label}, đạt ${nf(o.qc_pass)}/${nf(o.plan_qty)}`;
 
+// ---------- Bộ lọc dùng chung: xưởng / tổ / nhân viên / công đoạn (V2.3 mục 4), lưu theo tài khoản ----------
+function scopeFilters(key, m, f, opts = {}) {
+  const save = () => { prefs.filters2 = prefs.filters2 || {}; prefs.filters2[key] = { ...f }; savePrefs(); };
+  const ch = (k) => (e) => { f[k] = e.target.value; if (k === 'workshop') f.team = ''; f.page = 1; save(); render(); };
+  const wsOpts = [['', 'Tất cả']].concat(m.workshops.map(w => [w.id, `${w.code} · ${w.name}`]));
+  const teamOpts = [['', 'Tất cả']].concat(m.teams.filter(t => !f.workshop || String(t.workshop_id) === String(f.workshop)).map(t => [t.id, t.name]));
+  return [
+    m.workshops.length > 1 ? field('Xưởng', select('workshop', wsOpts, f.workshop, { onchange: ch('workshop') })) : null,
+    field('Tổ', select('team', teamOpts, f.team, { onchange: ch('team') })),
+    opts.workers ? field('Nhân viên', select('worker', [['', 'Tất cả']].concat(opts.workers.map(u => [u.id, u.full_name])), f.worker, { onchange: ch('worker') })) : null,
+    opts.stages ? field('Công đoạn', select('stage', [['', 'Tất cả']].concat(m.stages.map(s => [s.id, `${s.product_group} · ${s.seq}. ${s.name}`])), f.stage, { onchange: ch('stage') })) : null];
+}
+const loadF = (key, def) => Object.assign(def, ((prefs.filters2 || {})[key]) || {});
+const qs = (o) => new URLSearchParams(Object.fromEntries(Object.entries(o).filter(([, v]) => v !== '' && v != null)));
+
 // ---------- 01. Kế hoạch sản xuất ----------
 async function pagePlans(root) {
   const m = await meta(), plans = await api('/api/production/plans'), ws = await api('/api/workshops');
   const P_ST = { nhap: 'Nháp', cho_duyet: 'Chờ duyệt', da_duyet: 'Đã duyệt' };
   const lines = h('div', { class: 'lines' });
-  const addLine = () => lines.append(h('div', { class: 'row' },
-    field('SKU', select('sku_id', m.skus.map(k => [k.id, `${k.code} · ${k.name}`]))), field('Xưởng', select('workshop_id', ws.map(w => [w.id, w.code]))),
-    field('Nhu cầu (đơn/OEM/dự báo)', h('input', { name: 'demand_qty', type: 'number', min: 1, required: true })), field('Hạn cần', h('input', { name: 'due_date', type: 'date' })),
-    field('Nguồn', select('source', [['Đơn hàng', 'Đơn hàng'], ['OEM', 'OEM'], ['Dự báo', 'Dự báo'], ['Tồn an toàn', 'Tồn an toàn']]))));
+  const addLine = () => {
+    const teamSel = select('team_id', [['', '— Tổ —']].concat(m.teams.map(t => [t.id, `${t.workshop_code} · ${t.name}`])), state.me.teamId || '');
+    lines.append(h('div', { class: 'row' },
+      field('SKU', select('sku_id', m.skus.map(k => [k.id, `${k.code} · ${k.name}`]))), field('Xưởng', select('workshop_id', ws.map(w => [w.id, w.code]))), field('Tổ', teamSel),
+      field('Nhu cầu (đơn/OEM/dự báo)', h('input', { name: 'demand_qty', type: 'number', min: 1, required: true })), field('Bắt đầu', h('input', { name: 'start_date', type: 'date' })), field('Hạn cần', h('input', { name: 'due_date', type: 'date' })),
+      field('Nguồn', select('source', [['Đơn hàng', 'Đơn hàng'], ['OEM', 'OEM'], ['Dự báo', 'Dự báo'], ['Tồn an toàn', 'Tồn an toàn']]))));
+  };
   addLine();
   const form = h('form', {}, h('div', { class: 'form-grid' }, field('Kỳ kế hoạch', h('input', { name: 'period', type: 'month', required: true, value: new Date().toISOString().slice(0, 7) })), field('Ghi chú', h('input', { name: 'note' }))),
     lines, h('div', { style: 'display:flex;gap:8px;padding:0 14px 14px' }, h('button', { class: 'btn', type: 'button', onclick: addLine }, '+ Thêm dòng'), h('button', { class: 'btn primary', type: 'submit' }, 'Lập kế hoạch')));
@@ -244,44 +284,78 @@ async function pagePlans(root) {
     if (r) render();
   };
   put(root,
-    canDo('submit') ? h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Lập kế hoạch sản xuất'), h('span', { class: 'muted small' }, 'Cần sản xuất = nhu cầu − tồn thành phẩm khả dụng − lượng đang sản xuất; SKU ngừng không được đề xuất')), form) : null,
+    canDo('submit') ? h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Lập kế hoạch sản xuất'), h('span', { class: 'muted small' }, 'Cần sản xuất = nhu cầu − tồn thành phẩm khả dụng − lượng đang sản xuất. SKU ngừng hoặc đang xả tồn không nhập lại thì không được đề xuất bổ sung.')), form) : null,
     plans.length ? plans.map(p => h('section', { class: 'card' },
       h('div', { class: 'card-head' }, h('h2', {}, `${p.code} · Kỳ ${p.period}`), h('span', { class: 'pill ' + (p.status === 'da_duyet' ? 'ok' : 'p1') }, P_ST[p.status] || p.status),
         h('div', { class: 'actions' },
           p.status === 'nhap' && canDo('submit') ? h('button', { class: 'btn', type: 'button', onclick: doPlan(p, 'submit') }, 'Gửi duyệt') : null,
           p.status === 'cho_duyet' && canDo('approve') && p.created_by !== state.me.user.id ? [h('button', { class: 'btn primary', type: 'button', onclick: doPlan(p, 'approve') }, 'Duyệt'), h('button', { class: 'btn danger', type: 'button', onclick: doPlan(p, 'reject') }, 'Từ chối')] : null,
           p.status === 'da_duyet' && canDo('submit') && p.lines.some(l => !l.order_code && l.need_qty > 0) ? h('button', { class: 'btn create', type: 'button', onclick: doPlan(p, 'generate') }, 'Lập lệnh từ kế hoạch') : null)),
-      h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['SKU', 'Xưởng', 'Nguồn', 'Nhu cầu', 'Tồn TP khả dụng', 'Đang sản xuất', 'Cần sản xuất', 'Hạn', 'Lệnh'].map(x => h('th', { scope: 'col' }, x)))),
-        h('tbody', {}, p.lines.map(l => h('tr', {}, h('td', { 'data-label': 'SKU' }, `${l.sku_code} · ${l.sku_name}`), h('td', { 'data-label': 'Xưởng' }, wtag(l.workshop_code)), h('td', { 'data-label': 'Nguồn' }, l.source),
+      h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['SKU', 'Xưởng / Tổ', 'Nguồn', 'Nhu cầu', 'Tồn TP khả dụng', 'Đang sản xuất', 'Cần sản xuất', 'Hạn', 'Lệnh'].map(x => h('th', { scope: 'col' }, x)))),
+        h('tbody', {}, p.lines.map(l => h('tr', {}, h('td', { 'data-label': 'SKU' }, `${l.sku_code} · ${l.sku_name}`), h('td', { 'data-label': 'Xưởng / Tổ' }, h('div', {}, wtag(l.workshop_code), l.team_name ? h('div', { class: 'muted small' }, l.team_name) : null)), h('td', { 'data-label': 'Nguồn' }, l.source),
           h('td', { class: 'num', 'data-label': 'Nhu cầu' }, nf(l.demand_qty)), h('td', { class: 'num', 'data-label': 'Tồn TP' }, nf(l.available_qty)), h('td', { class: 'num', 'data-label': 'Đang SX' }, nf(l.wip_qty)),
           h('td', { class: 'num', 'data-label': 'Cần SX' }, h('strong', {}, nf(l.need_qty))), h('td', { 'data-label': 'Hạn' }, dmy(l.due_date)), h('td', { 'data-label': 'Lệnh' }, l.order_code || '—')))))))) : h('section', { class: 'card' }, h('p', { class: 'empty' }, 'Chưa có kế hoạch.')));
 }
 
-// ---------- 03. Lịch sản xuất ----------
+// ---------- 03. Lịch sản xuất: dạng bảng hoặc lịch theo ngày × ca ----------
+const scf = { workshop: '', team: '', worker: '', stage: '', view: 'bang' };
 async function pageSchedule(root) {
+  const m = await meta(); loadF('lich', scf);
   const from = PREFILL.from || new Date().toISOString().slice(0, 10), to = new Date(Date.parse(from) + 13 * 864e5).toISOString().slice(0, 10);
-  const [d, orders, workers] = await Promise.all([api(`/api/production/schedules?from=${from}&to=${to}`), ordersFor(['cho_vat_tu', 'da_cap_vat_tu', 'dang_san_xuat', 'tam_dung']), api('/api/production/workers')]);
-  const f = h('form', { class: 'form-grid' }, field('Lệnh', select('order_id', orderOpts(orders))), field('Ngày', h('input', { name: 'work_date', type: 'date', required: true, value: from })),
+  const [d, orders, workers] = await Promise.all([api(`/api/production/schedules?from=${from}&to=${to}&` + qs({ workshop: scf.workshop, team: scf.team, worker: scf.worker, stage: scf.stage })),
+    ordersFor(['cho_vat_tu', 'da_cap_vat_tu', 'dang_san_xuat', 'tam_dung']), api('/api/production/workers')]);
+  const stageSel = h('select', { name: 'stage_id' });
+  const fillStages = (oid) => { const o = orders.find(x => String(x.id) === String(oid)); stageSel.replaceChildren(h('option', { value: '' }, '— Công đoạn —'), ...m.stages.filter(s => !o || s.product_group === o.product_group).map(s => h('option', { value: s.id }, `${s.seq}. ${s.name}`))); };
+  const oSel = select('order_id', orderOpts(orders), null, { onchange: (e) => fillStages(e.target.value) }); fillStages(oSel.value);
+  const f = h('form', { class: 'form-grid' }, field('Lệnh', oSel), field('Công đoạn', stageSel), field('Tổ', select('team_id', [['', '— Tổ của lệnh —']].concat(m.teams.map(t => [t.id, t.name])))),
+    field('Ngày', h('input', { name: 'work_date', type: 'date', required: true, value: from })),
     field('Ca', select('shift', [['Ca 1', 'Ca 1'], ['Ca 2', 'Ca 2'], ['Ca 3', 'Ca 3'], ['Hành chính', 'Hành chính']])), field('Máy', h('input', { name: 'machine', placeholder: 'vd: Máy buộc FSP-07' })),
     field('Nhân sự', select('worker_id', [['', '— Chưa xếp —']].concat(workers.map(u => [u.id, u.full_name])))), field('Sản lượng kế hoạch', h('input', { name: 'planned_qty', type: 'number', min: 0 })),
     h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Xếp lịch')));
   f.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(f.querySelector('button[type=submit]'), '/api/production/schedules', Object.fromEntries(new FormData(f)), 'Đã xếp lịch')) render(); });
+  const change = (i) => () => openPanel('Đổi lịch ' + i.order_code, (body, close) => {
+    const g = h('form', { class: 'form-grid' }, field('Ngày', h('input', { name: 'work_date', type: 'date', value: i.work_date })), field('Ca', select('shift', [['Ca 1', 'Ca 1'], ['Ca 2', 'Ca 2'], ['Ca 3', 'Ca 3'], ['Hành chính', 'Hành chính']], i.shift)),
+      field('Máy', h('input', { name: 'machine', value: i.machine || '' })), field('Nhân sự', select('worker_id', [['', '— Chưa xếp —']].concat(workers.map(u => [u.id, u.full_name])), i.worker_id || '')),
+      field('Sản lượng kế hoạch', h('input', { name: 'planned_qty', type: 'number', value: i.planned_qty ?? '' })), field('Lý do thay đổi (bắt buộc)', h('input', { name: 'reason', required: true })),
+      h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Lưu thay đổi')));
+    g.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(g.querySelector('button[type=submit]'), `/api/production/schedules/${i.id}/change`, Object.fromEntries(new FormData(g)), 'Đã đổi lịch, lưu lịch sử')) { close(); render(); } });
+    const hist = d.history.filter(x => x.schedule_id === i.id);
+    put(body, h('p', { class: 'muted small' }, 'Đổi lịch không làm thay đổi hạn lệnh hay cam kết hợp đồng.'), g,
+      section('Lịch sử thay đổi', ['Thời gian', 'Người đổi', 'Lý do'], hist.map(x => [new Date(x.at).toLocaleString('vi-VN'), x.changed_by_name, x.reason])));
+  });
   const conflicts = d.items.filter(i => i.conflicts.length).length;
+  const setView = (v) => () => { scf.view = v; prefs.filters2 = prefs.filters2 || {}; prefs.filters2.lich = { ...scf }; savePrefs(); render(); };
+  let view;
+  if (scf.view === 'lich') {
+    const days = Array.from({ length: 14 }, (_, k) => new Date(Date.parse(from) + k * 864e5).toISOString().slice(0, 10)), shifts = ['Ca 1', 'Ca 2', 'Ca 3', 'Hành chính'];
+    view = h('div', { class: 'scroll' }, h('table', { class: 'cal' }, h('thead', {}, h('tr', {}, h('th', {}, 'Ngày'), shifts.map(s => h('th', { scope: 'col' }, s)))),
+      h('tbody', {}, days.map(dd => h('tr', {}, h('th', { scope: 'row' }, dmy(dd)), shifts.map(s => h('td', {}, d.items.filter(i => i.work_date === dd && i.shift === s).map(i =>
+        h('div', { class: 'calitem' + (i.conflicts.length ? ' bad' : ''), title: i.conflicts.join(', ') }, h('strong', {}, i.order_code), ` ${i.team_name || ''}`, h('div', { class: 'small muted' }, [i.stage_name, i.machine, i.worker_name].filter(Boolean).join(' · ')))))))))));
+  } else view = d.items.length ? h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Ngày', 'Ca', 'Lệnh', 'Xưởng / Tổ', 'Công đoạn', 'Máy', 'Nhân sự', 'SL kế hoạch', 'Cảnh báo', ''].map(x => h('th', { scope: 'col' }, x)))),
+    h('tbody', {}, d.items.map(i => h('tr', {}, h('td', { 'data-label': 'Ngày' }, dmy(i.work_date)), h('td', { 'data-label': 'Ca' }, i.shift), h('td', { 'data-label': 'Lệnh' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); orderPanel(i.order_id); } }, i.order_code), h('div', { class: 'muted small' }, i.sku_name)),
+      h('td', { 'data-label': 'Xưởng / Tổ' }, h('div', {}, wtag(i.workshop_code), h('div', { class: 'muted small' }, i.team_name || '—'))), h('td', { 'data-label': 'Công đoạn' }, i.stage_name || '—'),
+      h('td', { 'data-label': 'Máy' }, i.machine || '—'), h('td', { 'data-label': 'Nhân sự' }, i.worker_name || '—'), h('td', { class: 'num', 'data-label': 'SL' }, nf(i.planned_qty)),
+      h('td', { 'data-label': 'Cảnh báo' }, i.conflicts.length ? h('span', { class: 'conflict' }, i.conflicts.join(', ')) : '—'),
+      h('td', { 'data-label': '' }, canDo('submit') ? h('button', { class: 'btn', type: 'button', onclick: change(i) }, 'Đổi lịch') : null)))))) : h('p', { class: 'empty' }, 'Chưa có lịch trong khoảng này.');
   put(root,
-    canDo('submit') && orders.length ? h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Xếp lịch theo ca, máy, nhân sự')), f) : null,
-    h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, `Lịch ${dmy(from)} – ${dmy(to)}`), conflicts ? h('span', { class: 'conflict' }, `${conflicts} dòng xung đột nguồn lực`) : h('span', { class: 'muted small' }, 'Không có xung đột')),
-      d.items.length ? h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Ngày', 'Ca', 'Lệnh', 'Sản phẩm', 'Máy', 'Nhân sự', 'SL kế hoạch', 'Xung đột'].map(x => h('th', { scope: 'col' }, x)))),
-        h('tbody', {}, d.items.map(i => h('tr', {}, h('td', { 'data-label': 'Ngày' }, dmy(i.work_date)), h('td', { 'data-label': 'Ca' }, i.shift), h('td', { 'data-label': 'Lệnh' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); orderPanel(i.order_id); } }, i.order_code)),
-          h('td', { 'data-label': 'Sản phẩm' }, i.sku_name), h('td', { 'data-label': 'Máy' }, i.machine || '—'), h('td', { 'data-label': 'Nhân sự' }, i.worker_name || '—'), h('td', { class: 'num', 'data-label': 'SL' }, nf(i.planned_qty)),
-          h('td', { 'data-label': 'Xung đột' }, i.conflicts.length ? h('span', { class: 'conflict' }, i.conflicts.join(', ')) : '—')))))) : h('p', { class: 'empty' }, 'Chưa có lịch trong khoảng này.')));
+    canDo('submit') && orders.length ? h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Xếp lịch theo ngày, ca, tổ, máy, công đoạn')), f) : null,
+    h('section', { class: 'card filters' }, scopeFilters('lich', m, scf, { workers, stages: true })),
+    h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, `Lịch ${dmy(from)} – ${dmy(to)}`),
+      conflicts ? h('span', { class: 'conflict' }, `${conflicts} dòng cần xem: trùng lịch / thiếu nguồn lực / nguy cơ chậm`) : h('span', { class: 'muted small' }, 'Không có xung đột'),
+      h('div', { class: 'seg', role: 'group', 'aria-label': 'Kiểu hiển thị' }, h('button', { type: 'button', class: scf.view !== 'lich' ? 'on' : '', onclick: setView('bang') }, 'Bảng'), h('button', { type: 'button', class: scf.view === 'lich' ? 'on' : '', onclick: setView('lich') }, 'Lịch'))),
+      view));
 }
 
 // ---------- 04. Yêu cầu cấp vật tư ----------
 async function pageMatRequests(root) {
+  const m = await meta();
   const [reqs, orders] = await Promise.all([api('/api/production/material-requests'), canDo('submit') ? ordersFor(['cho_vat_tu', 'da_cap_vat_tu', 'dang_san_xuat']) : []]);
-  const f = h('form', { class: 'form-grid' }, field('Lệnh sản xuất', select('order_id', orderOpts(orders), PREFILL.order_id)),
+  const stageSel = h('select', { name: 'stage_id' });
+  const fillStages = (oid) => { const o = orders.find(x => String(x.id) === String(oid)); stageSel.replaceChildren(h('option', { value: '' }, '— Cả lệnh —'), ...m.stages.filter(s => !o || s.product_group === o.product_group).map(s => h('option', { value: s.id }, `${s.seq}. ${s.name}`))); };
+  const oSel = select('order_id', orderOpts(orders), PREFILL.order_id, { onchange: (e) => fillStages(e.target.value) }); fillStages(oSel.value);
+  const f = h('form', { class: 'form-grid' }, field('Lệnh sản xuất', oSel), field('Công đoạn', stageSel),
     h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Lập yêu cầu theo định mức BOM')));
-  f.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(f.querySelector('button[type=submit]'), '/api/production/material-requests', { order_id: f.order_id.value }, r => `Đã lập ${r.code}, chờ kho giao`)) render(); });
+  f.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(f.querySelector('button[type=submit]'), '/api/production/material-requests', Object.fromEntries(new FormData(f)), r => `Đã lập ${r.code}, chờ kho giao`)) render(); });
   const receive = (l) => async (e) => {
     const mode = prompt(`Nhận ${l.material_code}: giao ${nf(l.issued_qty)} ${l.unit}.\nGõ: du (nhận đủ) · thieu (nhận thiếu) · tu_choi (từ chối)`, 'du'); if (!mode) return;
     const b = { mode: mode.trim() };
@@ -294,131 +368,316 @@ async function pageMatRequests(root) {
     const note = prompt('Biên bản / lý do xử lý (bắt buộc):', ''); if (!note) return;
     if (await tx(e.currentTarget, `/api/stock/moves/${l.move_id}/resolve`, { resolution: r.trim(), note }, 'Đã xử lý chênh lệch')) render();
   };
+  // Kho giao theo lô: nhập số giao và số lô từng dòng; không cấp vượt tồn khả dụng (máy chủ kiểm tra)
+  const issue = (q) => () => openPanel('Kho giao vật tư · ' + q.code, (body, close) => {
+    const g = h('form', {}, h('div', { class: 'lines' }, q.lines.map(l => h('div', { class: 'row', 'data-line': l.id },
+      h('div', { style: 'flex:2 1 220px;align-self:center' }, h('strong', {}, l.material_code), ' ', l.material_name),
+      field(`Số giao (${l.unit})`, h('input', { name: 'qty', type: 'number', step: 'any', min: 0, value: l.requested_qty })), field('Số lô', h('input', { name: 'lot_no', placeholder: 'VD: L2612-03' }))))),
+      h('div', { style: 'display:flex;gap:8px;padding:0 14px 14px' }, h('button', { class: 'btn primary', type: 'submit' }, `Giao cho ${q.created_by_name}`)));
+    g.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const lines = [...g.querySelectorAll('[data-line]')].map(r => ({ line_id: Number(r.dataset.line), qty: Number(r.querySelector('[name=qty]').value), lot_no: r.querySelector('[name=lot_no]').value }));
+      if (await tx(g.querySelector('button[type=submit]'), `/api/production/material-requests/${q.id}/issue`, { lines }, r => `Đã lập ${r.moves.join(', ')}, chờ người nhận xác nhận`)) { close(); render(); }
+    });
+    put(body, h('p', { class: 'muted small' }, 'Đề nghị không tự tạo giao dịch kho. Chỉ phiếu xuất được người nhận xác nhận mới trừ tồn.'), g);
+  });
   delete PREFILL.order_id;
+  const T = reqs.reduce((a, q) => { for (const k of Object.keys(a)) a[k] += q.totals[k] || 0; return a; }, { requested: 0, issued: 0, in_transit: 0, received: 0, diff: 0 });
   put(root,
-    canDo('submit') && orders.length ? h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Đề nghị kho cấp vật tư theo lệnh'), h('span', { class: 'muted small' }, 'Số đề nghị = định mức BOM − đã nhận − đang giao. Kho không được cấp vượt tồn khả dụng')), f) : null,
+    canDo('submit') && orders.length ? h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Đề nghị kho cấp vật tư theo lệnh / công đoạn'), h('span', { class: 'muted small' }, 'Số đề nghị = định mức BOM − đã nhận − đang giao. Kho không được cấp vượt tồn khả dụng')), f) : null,
+    h('section', { class: 'card' }, h('div', { class: 'kpis' }, [['Số đề nghị', T.requested], ['Đã cấp', T.issued], ['Đang giao', T.in_transit], ['Thực nhận', T.received], ['Chênh lệch', T.diff]].map(([l, v]) => h('div', { class: 'kpi' }, h('span', { class: 'muted small' }, l), h('b', {}, nf(Math.round(v * 1000) / 1000)))))),
     reqs.length ? reqs.map(q => h('section', { class: 'card' },
-      h('div', { class: 'card-head' }, h('h2', {}, `${q.code} · ${q.order_code}`), h('span', { class: 'muted small' }, `${q.sku_name} · kho ${q.warehouse_code} · lập bởi ${q.created_by_name}`),
+      h('div', { class: 'card-head' }, h('h2', {}, `${q.code} · ${q.order_code}`), h('span', { class: 'muted small' }, `${q.sku_name}${q.stage_name ? ' · ' + q.stage_name : ''}${q.team_name ? ' · ' + q.team_name : ''} · kho ${q.warehouse_code} · lập bởi ${q.created_by_name}`),
         h('span', { class: 'pill ' + (q.status === 'da_nhan_du' ? 'ok' : ['nhan_thieu', 'tu_choi'].includes(q.status) ? 'p0' : 'p1') }, REQ_STATUS[q.status] || q.status),
-        q.can_issue ? h('button', { class: 'btn primary', type: 'button', onclick: async (e) => { if (!confirm(`Giao vật tư theo ${q.code}? Người nhận: ${q.created_by_name}.`)) return; if (await tx(e.currentTarget, `/api/production/material-requests/${q.id}/issue`, {}, r => `Đã lập ${r.moves.join(', ')}, chờ người nhận xác nhận`)) render(); } }, 'Kho giao vật tư') : null),
-      h('div', { class: 'scroll' }, h('table', { class: 'mini cards' }, h('thead', {}, h('tr', {}, ['Vật tư', 'Đề nghị', 'Phiếu giao', 'Đã giao', 'Thực nhận', 'Chênh lệch', 'Trạng thái', 'Thao tác'].map(x => h('th', { scope: 'col' }, x)))),
+        q.can_issue ? h('button', { class: 'btn primary', type: 'button', onclick: issue(q) }, 'Kho duyệt & giao') : null),
+      h('div', { class: 'scroll' }, h('table', { class: 'mini cards' }, h('thead', {}, h('tr', {}, ['Vật tư', 'Đề nghị', 'Phiếu / lô', 'Đã giao', 'Thực nhận', 'Chênh lệch', 'Trạng thái', 'Thao tác'].map(x => h('th', { scope: 'col' }, x)))),
         h('tbody', {}, q.lines.map(l => h('tr', {}, h('td', { 'data-label': 'Vật tư' }, `${l.material_code} · ${l.material_name}`), h('td', { class: 'num', 'data-label': 'Đề nghị' }, `${nf(l.requested_qty)} ${l.unit}`),
-          h('td', { 'data-label': 'Phiếu' }, l.move_code || '—'), h('td', { class: 'num', 'data-label': 'Đã giao' }, nf(l.issued_qty)), h('td', { class: 'num', 'data-label': 'Thực nhận' }, l.received_qty == null ? '—' : nf(l.received_qty)),
+          h('td', { 'data-label': 'Phiếu / lô' }, l.move_code ? `${l.move_code}${l.lot_no ? ' · lô ' + l.lot_no : ''}` : '—'), h('td', { class: 'num', 'data-label': 'Đã giao' }, nf(l.issued_qty)), h('td', { class: 'num', 'data-label': 'Thực nhận' }, l.received_qty == null ? '—' : nf(l.received_qty)),
           h('td', { 'data-label': 'Chênh lệch' }, l.discrepancy_qty ? h('span', { class: l.discrepancy_status === 'cho_xu_ly' ? 'risk qua_han' : 'muted' }, `${nf(l.discrepancy_qty)} · ${l.discrepancy_status === 'cho_xu_ly' ? 'chờ xử lý' : l.discrepancy_status === 'hao_hut' ? 'hao hụt' : 'còn trong kho'}`) : '—'),
           h('td', { 'data-label': 'Trạng thái' }, MOVE_ST[l.move_status] || (l.move_status ? l.move_status : 'Chờ kho')),
           h('td', { 'data-label': 'Thao tác' }, h('div', { class: 'actions' }, l.can_receive ? h('button', { class: 'btn primary', type: 'button', onclick: receive(l) }, 'Xác nhận nhận') : null,
-            l.discrepancy_status === 'cho_xu_ly' && canDo('stock') && l.receiver_id !== state.me.user.id ? h('button', { class: 'btn', type: 'button', onclick: resolve(l) }, 'Xử lý chênh lệch') : null))))))))) : h('section', { class: 'card' }, h('p', { class: 'empty' }, 'Chưa có yêu cầu cấp vật tư.')));
+            l.discrepancy_status === 'cho_xu_ly' && canDo('stock') && l.receiver_id !== state.me.user.id ? h('button', { class: 'btn', type: 'button', onclick: resolve(l) }, 'Xử lý chênh lệch') : null))))),
+        h('tfoot', {}, h('tr', {}, h('td', { colspan: 8, class: 'muted small' }, `Đề nghị ${nf(q.totals.requested)} · Đã cấp ${nf(q.totals.issued)} · Đang giao ${nf(q.totals.in_transit)} · Thực nhận ${nf(q.totals.received)} · Chênh lệch ${nf(q.totals.diff)}`)))))))
+      : h('section', { class: 'card' }, h('p', { class: 'empty' }, 'Chưa có yêu cầu cấp vật tư.')));
 }
 
-// ---------- 05. Phân công sản xuất ----------
+// ---------- 05. Phân công sản xuất: tổ hoặc nhân viên; phụ trách chính + phối hợp; SOP, video, tiêu chuẩn QC ----------
+const asf = { workshop: '', team: '', worker: '', stage: '' };
 async function pageAssign(root) {
-  const m = await meta();
-  const [list, orders, workers] = await Promise.all([api('/api/production/assignments'), canDo('submit') ? ordersFor(['da_cap_vat_tu', 'dang_san_xuat']) : [], canDo('submit') ? api('/api/production/workers') : []]);
-  const stageSel = h('select', { name: 'stage_id' });
-  const fillStages = (oid) => { const o = orders.find(x => String(x.id) === String(oid)); stageSel.replaceChildren(...m.stages.filter(s => !o || s.product_group === o.product_group).map(s => h('option', { value: s.id }, `${s.seq}. ${s.name}${s.is_final ? ' (cuối)' : ''}`))); };
-  const oSel = select('order_id', orderOpts(orders), PREFILL.order_id, { onchange: (e) => fillStages(e.target.value) });
-  fillStages(oSel.value);
-  const f = h('form', { class: 'form-grid' }, field('Lệnh', oSel), field('Công đoạn', stageSel), field('Người làm', select('assignee_id', workers.map(u => [u.id, u.full_name]))),
-    field('Máy', h('input', { name: 'machine' })), field('Sản lượng giao', h('input', { name: 'target_qty', type: 'number', min: 0 })), field('Hạn', h('input', { name: 'due_date', type: 'date' })),
+  const m = await meta(); loadF('phan-cong', asf);
+  const [list, orders, workers, reqs] = await Promise.all([api('/api/production/assignments?' + qs({ workshop: asf.workshop, team: asf.team, worker: asf.worker, stage: asf.stage })), canDo('submit') ? ordersFor(['da_cap_vat_tu', 'dang_san_xuat']) : [],
+    api('/api/production/workers'), canDo('submit') ? api('/api/production/material-requests') : []]);
+  const stageSel = h('select', { name: 'stage_id' }), mrSel = h('select', { name: 'material_request_id' });
+  const fill = (oid) => {
+    const o = orders.find(x => String(x.id) === String(oid));
+    stageSel.replaceChildren(...m.stages.filter(s => !o || s.product_group === o.product_group).map(s => h('option', { value: s.id }, `${s.seq}. ${s.name}${s.is_final ? ' (cuối)' : ''}`)));
+    mrSel.replaceChildren(h('option', { value: '' }, '— Không —'), ...reqs.filter(q => String(q.order_id) === String(oid)).map(q => h('option', { value: q.id }, `${q.code} · ${REQ_STATUS[q.status] || q.status}`)));
+  };
+  const oSel = select('order_id', orderOpts(orders), PREFILL.order_id, { onchange: (e) => fill(e.target.value) }); fill(oSel.value);
+  const coSel = h('select', { name: 'co_workers', multiple: true, size: 3 }, workers.map(u => h('option', { value: u.id }, u.full_name)));
+  const f = h('form', { class: 'form-grid' }, field('Lệnh', oSel), field('Công đoạn', stageSel),
+    field('Giao cho tổ', select('team_id', [['', '— Không —']].concat(m.teams.map(t => [t.id, t.name])))),
+    field('Người phụ trách chính', select('assignee_id', [['', '— Tổ trưởng của tổ —']].concat(workers.map(u => [u.id, u.full_name])))),
+    field('Người phối hợp', coSel), field('Máy', h('input', { name: 'machine' })), field('Sản lượng giao', h('input', { name: 'target_qty', type: 'number', min: 0 })), field('Hạn', h('input', { name: 'due_date', type: 'date' })),
+    field('Phiếu cấp vật tư liên kết', mrSel), field('SOP', h('input', { name: 'sop_ref', placeholder: 'Mặc định theo lệnh' })), field('Video hướng dẫn (đường dẫn)', h('input', { name: 'video_url', type: 'url' })),
+    field('Tiêu chuẩn QC', h('input', { name: 'qc_standard' })), field('Kỹ năng đã xác nhận', h('input', { name: 'skill_note' })),
     h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Giao việc')));
-  f.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(f.querySelector('button[type=submit]'), '/api/production/assignments', Object.fromEntries(new FormData(f)), r => `Đã giao ${r.code}; người làm phải xác nhận nhận việc`)) render(); });
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const b = Object.fromEntries(new FormData(f)); b.co_workers = [...coSel.selectedOptions].map(o => Number(o.value));
+    if (await tx(f.querySelector('button[type=submit]'), '/api/production/assignments', b, r => `Đã giao ${r.code}; người phụ trách phải xác nhận nhận việc`)) render();
+  });
   delete PREFILL.order_id;
   put(root,
-    canDo('submit') && orders.length ? h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Giao việc theo công đoạn'), h('span', { class: 'muted small' }, 'Dùng chung hệ thống giao việc; chỉ người nhận được xác nhận nhận việc')), f) : null,
+    canDo('submit') && orders.length ? h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Giao việc cho tổ hoặc nhân viên'), h('span', { class: 'muted small' }, 'Một việc có một mã, một người phụ trách chính và người phối hợp; chỉ người nhận được xác nhận nhận việc')), f) : null,
+    h('section', { class: 'card filters' }, scopeFilters('phan-cong', m, asf, { workers, stages: true })),
     h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Phân công'), h('span', { class: 'muted small' }, list.length + ' việc')),
-      list.length ? h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Số', 'Lệnh', 'Công đoạn', 'Người làm', 'Máy', 'Sản lượng', 'Hạn', 'Giao bởi', 'Trạng thái'].map(x => h('th', { scope: 'col' }, x)))),
-        h('tbody', {}, list.map(t => h('tr', {}, h('td', { 'data-label': 'Số' }, t.code), h('td', { 'data-label': 'Lệnh' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); orderPanel(t.order_id); } }, t.order_code)),
-          h('td', { 'data-label': 'Công đoạn' }, t.stage_name), h('td', { 'data-label': 'Người làm' }, t.assignee_name), h('td', { 'data-label': 'Máy' }, t.machine || '—'), h('td', { class: 'num', 'data-label': 'Sản lượng' }, nf(t.target_qty)),
-          h('td', { 'data-label': 'Hạn' }, dmy(t.due_date)), h('td', { 'data-label': 'Giao bởi' }, t.assigned_by_name),
+      list.length ? h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Mã việc', 'Lệnh', 'Công đoạn', 'Tổ', 'Phụ trách / phối hợp', 'Máy', 'Sản lượng', 'Hạn', 'Hướng dẫn', 'Trạng thái'].map(x => h('th', { scope: 'col' }, x)))),
+        h('tbody', {}, list.map(t => h('tr', {}, h('td', { 'data-label': 'Mã việc' }, t.code), h('td', { 'data-label': 'Lệnh' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); orderPanel(t.order_id); } }, t.order_code)),
+          h('td', { 'data-label': 'Công đoạn' }, t.stage_name), h('td', { 'data-label': 'Tổ' }, t.team_name || '—'),
+          h('td', { 'data-label': 'Phụ trách' }, h('div', {}, h('strong', {}, t.assignee_name), t.co_worker_names.length ? h('div', { class: 'muted small' }, 'Phối hợp: ' + t.co_worker_names.join(', ')) : null)),
+          h('td', { 'data-label': 'Máy' }, t.machine || '—'), h('td', { class: 'num', 'data-label': 'Sản lượng' }, nf(t.target_qty)), h('td', { 'data-label': 'Hạn' }, dmy(t.due_date)),
+          h('td', { class: 'wrap', 'data-label': 'Hướng dẫn' }, h('div', { class: 'small' }, [t.sop_ref ? 'SOP: ' + t.sop_ref : null, t.qc_standard ? 'QC: ' + t.qc_standard : null, t.skill_note ? 'Kỹ năng: ' + t.skill_note : null, t.material_request_code ? 'Vật tư: ' + t.material_request_code : null].filter(Boolean).join(' · ') || '—',
+            t.video_url && /^https?:\/\//.test(t.video_url) ? h('div', {}, h('a', { href: t.video_url, target: '_blank', rel: 'noopener' }, 'Xem video')) : null)),
           h('td', { 'data-label': 'Trạng thái' }, t.can_sign ? h('button', { class: 'btn primary', type: 'button', onclick: async (e) => { if (await tx(e.currentTarget, `/api/tasks/${t.id}/sign`, {}, 'Đã nhận việc')) render(); } }, 'Nhận việc') : (t.status === 'da_ky_nhan' ? 'Đã nhận việc' : 'Chờ nhận việc'))))))) : h('p', { class: 'empty' }, 'Chưa có phân công.')));
 }
 
 // ---------- 06. Báo cáo sản lượng (và Báo lỗi QC trên điện thoại) ----------
+const rpf = { workshop: '', team: '', worker: '', stage: '' };
 async function pageReports2(root) {
-  const m = await meta(), focusDefect = location.hash.includes('bao-loi');
-  const [list, orders] = await Promise.all([api('/api/production/reports'), canDo('create') ? ordersFor(['da_cap_vat_tu', 'dang_san_xuat']) : []]);
-  const stageSel = h('select', { name: 'stage_id' });
-  const fillStages = (oid) => { const o = orders.find(x => String(x.id) === String(oid)); stageSel.replaceChildren(...m.stages.filter(s => !o || s.product_group === o.product_group).map(s => h('option', { value: s.id }, `${s.seq}. ${s.name}${s.is_final ? ' (cuối – tính thành phẩm)' : ''}`))); };
-  const oSel = select('order_id', orderOpts(orders), PREFILL.order_id, { onchange: (e) => fillStages(e.target.value) }); fillStages(oSel.value);
+  const m = await meta(), focusDefect = location.hash.includes('bao-loi'); loadF('bao-cao', rpf);
+  const [list, orders, wip, workers] = await Promise.all([api('/api/production/reports?' + qs({ workshop: rpf.workshop, team: rpf.team, worker: rpf.worker, stage: rpf.stage })), canDo('create') ? ordersFor(['da_cap_vat_tu', 'dang_san_xuat']) : [],
+    api('/api/production/wip?pageSize=100&qc=dat'), canDo('accept') || canDo('submit') ? api('/api/production/workers') : []]);
+  const stageSel = h('select', { name: 'stage_id' }), lotSel = h('select', { name: 'input_lot_id' });
+  const fill = () => {
+    const o = orders.find(x => String(x.id) === String(oSel.value));
+    if (!stageSel.dataset.o || stageSel.dataset.o !== oSel.value) { stageSel.dataset.o = oSel.value; stageSel.replaceChildren(...m.stages.filter(s => !o || s.product_group === o.product_group).map(s => h('option', { value: s.id }, `${s.seq}. ${s.name}${s.is_final ? ' (cuối – tính thành phẩm)' : ''}`))); }
+    const st = m.stages.find(s => String(s.id) === stageSel.value);
+    lotSel.replaceChildren(h('option', { value: '' }, '— Không dùng lô —'), ...wip.items.filter(l => String(l.order_id) === oSel.value && st && l.stage_seq < st.seq && (!l.next_stage_id || l.next_stage_id === st.id))
+      .map(l => h('option', { value: l.id }, `${l.code} · ${l.stage_name} · còn ${nf(l.qty)}`)));
+  };
+  const oSel = select('order_id', orderOpts(orders), PREFILL.order_id, { onchange: fill }); stageSel.addEventListener('change', fill); fill();
   const f = h('form', { class: 'form-grid' }, field('Lệnh', oSel), field('Công đoạn', stageSel), field('Ngày', h('input', { name: 'work_date', type: 'date', value: new Date().toISOString().slice(0, 10) })),
-    field('Ca', select('shift', [['Ca 1', 'Ca 1'], ['Ca 2', 'Ca 2'], ['Ca 3', 'Ca 3']])), field('Số thực hiện', h('input', { name: 'qty_done', type: 'number', min: 0, value: focusDefect ? 0 : '' })),
+    field('Ca', select('shift', [['Ca 1', 'Ca 1'], ['Ca 2', 'Ca 2'], ['Ca 3', 'Ca 3']])),
+    field('Lô bán thành phẩm đầu vào', lotSel), field('Số đầu vào lấy từ lô', h('input', { name: 'qty_input', type: 'number', min: 0 })),
+    field('Số thực hiện', h('input', { name: 'qty_done', type: 'number', min: 0, value: focusDefect ? 0 : '' })),
     field('Bán thành phẩm', h('input', { name: 'qty_wip', type: 'number', min: 0 })), field(focusDefect ? 'Số lỗi phát hiện' : 'Hàng lỗi', h('input', { name: 'qty_defect', type: 'number', min: 0, required: focusDefect })),
-    field('Làm lại', h('input', { name: 'qty_rework', type: 'number', min: 0 })), field(focusDefect ? 'Mô tả lỗi, nguyên nhân' : 'Ghi chú', h('input', { name: 'note', required: focusDefect })),
+    field('Làm lại', h('input', { name: 'qty_rework', type: 'number', min: 0 })), field('Vật tư còn giữ', h('input', { name: 'material_held', type: 'number', min: 0, step: 'any' })),
+    field(focusDefect ? 'Mô tả lỗi, nguyên nhân' : 'Ghi chú', h('input', { name: 'note', required: focusDefect })),
     h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, focusDefect ? 'Gửi báo lỗi' : 'Gửi báo cáo')));
   f.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(f.querySelector('button[type=submit]'), '/api/production/reports', Object.fromEntries(new FormData(f)), r => `Đã gửi ${r.code}, chờ QC/nghiệm thu`)) render(); });
   delete PREFILL.order_id;
-  const accept = (r) => async (e) => {
-    const q = prompt(`QC/nghiệm thu ${r.code}: thực hiện ${nf(r.quantity)}. Số ĐẠT QC:`, r.quantity); if (q == null) return;
-    if (await tx(e.currentTarget, `/api/reports/${r.id}/accept`, { qc_pass: Number(q) }, 'Đã nghiệm thu')) render();
-  };
+  const accept = (r) => () => openPanel('QC / nghiệm thu ' + r.code, (body, close) => {
+    const g = h('form', { class: 'form-grid' }, field('Số đạt QC', h('input', { name: 'qc_pass', type: 'number', min: 0, max: r.quantity, value: r.quantity })), field('Số lỗi QC', h('input', { name: 'qc_defect', type: 'number', min: 0, value: 0 })),
+      h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Nghiệm thu')));
+    g.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(g.querySelector('button[type=submit]'), `/api/reports/${r.id}/accept`, Object.fromEntries(new FormData(g)), x => x.lots && x.lots.length ? `Đã nghiệm thu; tạo lô bán thành phẩm ${x.lots.join(', ')}` : 'Đã nghiệm thu')) { close(); render(); } });
+    put(body, h('p', { class: 'muted small' }, `${r.order_code} · ${r.stage_name}${r.is_final ? ' (công đoạn cuối → thành phẩm)' : ' (công đoạn trung gian → lô bán thành phẩm)'} · thực hiện ${nf(r.quantity)} ${r.unit}`), g);
+  });
   const ret = (r) => async (e) => { const why = prompt('Lý do trả lại:'); if (!why) return; if (await tx(e.currentTarget, `/api/reports/${r.id}/return`, { reason: why }, 'Đã trả lại báo cáo')) render(); };
   put(root,
-    canDo('create') ? (orders.length ? h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, focusDefect ? 'Báo lỗi QC' : 'Nhập kết quả ca / công đoạn'), h('span', { class: 'muted small' }, 'Chỉ công đoạn cuối được tính thành phẩm; người báo cáo không tự nghiệm thu')), f)
+    canDo('create') ? (orders.length ? h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, focusDefect ? 'Báo lỗi QC' : 'Nhập kết quả ca / công đoạn'), h('span', { class: 'muted small' }, 'Chỉ công đoạn cuối được tính thành phẩm; dùng lô đầu vào để không tính trùng; người báo cáo không tự nghiệm thu')), f)
       : h('section', { class: 'card' }, h('p', { class: 'empty' }, 'Bạn chưa có lệnh đang sản xuất được phân công.'))) : null,
+    h('section', { class: 'card filters' }, scopeFilters('bao-cao', m, rpf, { workers: workers.length ? workers : null, stages: true })),
     h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Báo cáo sản lượng'), h('span', { class: 'muted small' }, list.length + ' báo cáo')),
-      list.length ? h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Số', 'Lệnh', 'Công đoạn', 'Ngày / ca', 'Người báo cáo', 'Thực hiện', 'BTP', 'Lỗi', 'Làm lại', 'Đạt QC', 'Trạng thái'].map(x => h('th', { scope: 'col' }, x)))),
+      list.length ? h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Số', 'Lệnh', 'Công đoạn / tổ', 'Ngày / ca', 'Người báo cáo', 'Đầu vào', 'Thực hiện', 'BTP', 'Lỗi', 'Làm lại', 'Đạt QC', 'Trạng thái'].map(x => h('th', { scope: 'col' }, x)))),
         h('tbody', {}, list.map(r => h('tr', {}, h('td', { 'data-label': 'Số' }, r.code), h('td', { 'data-label': 'Lệnh' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); orderPanel(r.order_id); } }, r.order_code)),
-          h('td', { 'data-label': 'Công đoạn' }, r.stage_name + (r.is_final ? ' (cuối)' : '')), h('td', { 'data-label': 'Ngày' }, `${dmy(r.work_date)} ${r.shift || ''}`), h('td', { 'data-label': 'Báo cáo' }, r.reported_by_name),
+          h('td', { 'data-label': 'Công đoạn' }, h('div', {}, r.stage_name + (r.is_final ? ' (cuối)' : ''), r.team_name ? h('div', { class: 'muted small' }, r.team_name) : null)), h('td', { 'data-label': 'Ngày' }, `${dmy(r.work_date)} ${r.shift || ''}`), h('td', { 'data-label': 'Báo cáo' }, r.reported_by_name),
+          h('td', { class: 'num', 'data-label': 'Đầu vào' }, r.input_lot_code ? `${nf(r.qty_input)} (${r.input_lot_code})` : '—'),
           h('td', { class: 'num', 'data-label': 'Thực hiện' }, nf(r.quantity)), h('td', { class: 'num', 'data-label': 'BTP' }, nf(r.qty_wip)), h('td', { class: 'num', 'data-label': 'Lỗi' }, nf(r.qty_defect)), h('td', { class: 'num', 'data-label': 'Làm lại' }, nf(r.qty_rework)),
           h('td', { class: 'num', 'data-label': 'Đạt QC' }, r.qc_pass == null ? '—' : nf(r.qc_pass)),
           h('td', { 'data-label': 'Trạng thái' }, r.can_accept ? h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: accept(r) }, 'QC / nghiệm thu'), h('button', { class: 'btn', type: 'button', onclick: ret(r) }, 'Trả lại')) : REP_STATUS[r.status] || r.status)))))) : h('p', { class: 'empty' }, 'Chưa có báo cáo.')));
 }
 
-// ---------- 07. Yêu cầu nhập thành phẩm ----------
+// ---------- 07. Quản lý bán thành phẩm ----------
+const wf = { workshop: '', team: '', stage: '', qc: '', q: '', old: '', page: 1, pageSize: 20 };
+async function pageWip(root) {
+  const m = await meta(); loadF('btp', wf);
+  const d = await api('/api/production/wip?' + qs(wf));
+  const k = d.kpi, re = () => render();
+  const setF = (key) => (e) => { wf[key] = e.target.value; wf.page = 1; prefs.filters2 = prefs.filters2 || {}; prefs.filters2.btp = { ...wf }; savePrefs(); re(); };
+  const kpis = [['Lô đang tồn', k.lots, ''], ['Số lượng tồn', k.qty, ''], ['Đạt, chờ công đoạn sau', k.dat, ''], ['Đang bàn giao', k.transit_qty, '', `${k.transit} phiếu`], ['Tạm giữ', k.tam_giu, 'warn'], ['Làm lại', k.lam_lai, 'warn'], ['Lỗi chờ xử lý', k.loi, 'bad'],
+    [`Tồn quá ${d.maxDays} ngày`, k.old, k.old ? 'bad' : '', 'số lô'], ['Chênh lệch bàn giao', k.diff, k.diff ? 'bad' : '', 'chưa xử lý']].concat(k.value != null ? [['Giá trị (theo BOM)', fmtMoney(k.value), '']] : []);
+  const search = h('input', { type: 'search', placeholder: 'Mã lô, mã lệnh, sản phẩm…', value: wf.q }); search.addEventListener('change', setF('q'));
+  const lotAct = (l, action, label) => () => openPanel(`${label} · ${l.code}`, (body, close) => {
+    const g = h('form', { class: 'form-grid' }, field(`Số lượng (tối đa ${nf(l.qty)})`, h('input', { name: 'qty', type: 'number', min: 0, step: 'any', max: l.qty, value: l.qty })),
+      field('Lý do (bắt buộc)', h('input', { name: 'reason', required: true })), field('Vị trí', h('input', { name: 'location', value: l.location || '' })),
+      h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, label)));
+    g.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(g.querySelector('button[type=submit]'), `/api/production/wip/lots/${l.id}/action`, { action, ...Object.fromEntries(new FormData(g)) }, r => `${label}: lô ${r.lot}`)) { close(); re(); } });
+    put(body, h('p', { class: 'muted small' }, 'Xử lý một phần sẽ tách thành lô con; lô gốc giữ phần còn lại. Mọi thao tác ghi lý do và nhật ký.'), g);
+  });
+  const handover = (l) => () => openPanel('Bàn giao công đoạn · ' + l.code, async (body, close) => {
+    const workers = await api('/api/production/workers');
+    const next = m.stages.filter(s => s.product_group === l.product_group && s.seq > l.stage_seq);
+    const teamSel = select('to_team_id', [['', '— Không qua tổ —']].concat(m.teams.filter(t => t.workshop_id === l.workshop_id).map(t => [t.id, t.name])));
+    const recvSel = h('select', { name: 'receiver_id', required: true });
+    const fillRecv = () => { const t = Number(teamSel.value); recvSel.replaceChildren(...workers.filter(u => u.id !== state.me.user.id && (!t || u.teams.includes(t))).map(u => h('option', { value: u.id }, u.full_name))); };
+    teamSel.addEventListener('change', fillRecv); fillRecv();
+    const g = h('form', { class: 'form-grid' }, field('Công đoạn nhận', select('to_stage_id', next.map(s => [s.id, `${s.seq}. ${s.name}`]), l.next_stage_id || '')), field('Tổ nhận', teamSel), field('Người nhận (ký nhận)', recvSel),
+      field(`Số lượng giao (tối đa ${nf(l.qty)})`, h('input', { name: 'qty', type: 'number', min: 0, step: 'any', max: l.qty, value: l.qty, required: true })), field('Vị trí giao', h('input', { name: 'location' })),
+      h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Lập phiếu bàn giao')));
+    g.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(g.querySelector('button[type=submit]'), '/api/production/wip/transfers', { lot_id: l.id, ...Object.fromEntries(new FormData(g)) }, r => `Đã lập ${r.code}, chờ người nhận ký`)) { close(); re(); } });
+    put(body, h('p', { class: 'muted small' }, `${l.order_code} · ${l.sku_name} · đã xong: ${l.stage_name}. Hàng chuyển sang "đang bàn giao" cho tới khi người nhận ký; người giao không ký thay.`), g);
+  });
+  const receive = (t) => () => openPanel('Ký nhận bàn giao · ' + t.code, (body, close) => {
+    const g = h('form', { class: 'form-grid' }, field('Cách nhận', select('mode', [['du', `Nhận đủ ${nf(t.sent_qty)}`], ['thieu', 'Nhận thiếu'], ['tu_choi', 'Từ chối (trả về tổ giao)']])),
+      field('Số thực nhận (khi thiếu)', h('input', { name: 'received_qty', type: 'number', min: 0, step: 'any' })), field('Lý do (bắt buộc khi thiếu/từ chối)', h('input', { name: 'reason' })), field('Vị trí nhận', h('input', { name: 'location', value: t.location || '' })),
+      h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Xác nhận')));
+    g.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(g.querySelector('button[type=submit]'), `/api/production/wip/transfers/${t.id}/receive`, Object.fromEntries(new FormData(g)), r => r.lot ? `Đã nhận, lô mới ${r.lot}` : 'Đã xử lý')) { close(); re(); } });
+    put(body, h('p', { class: 'muted small' }, `${t.order_code} · ${t.lot_code}: ${t.from_stage} → ${t.to_stage} · người giao ${t.sender_name}`), g);
+  });
+  const resolve = (t) => () => openPanel('Xử lý chênh lệch · ' + t.code, (body, close) => {
+    const g = h('form', { class: 'form-grid' }, field('Kết quả', select('resolution', [['tim_thay', 'Tìm thấy – cộng lại vào lô nhận'], ['hao_hut', 'Hao hụt – ghi giảm']])), field('Biên bản / lý do (bắt buộc)', h('input', { name: 'note', required: true })),
+      h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Xác nhận xử lý')));
+    g.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(g.querySelector('button[type=submit]'), `/api/production/wip/transfers/${t.id}/resolve`, Object.fromEntries(new FormData(g)), 'Đã xử lý chênh lệch')) { close(); re(); } });
+    put(body, h('p', { class: 'muted small' }, `Chênh lệch ${nf(t.diff_qty)} (giao ${nf(t.sent_qty)}, nhận ${nf(t.received_qty)}): ${t.reason || ''}. Hao hụt không tự trừ lương khi chưa xác minh.`), g);
+  });
+  const mayHandover = (l) => l.qc_status === 'dat' && (l.holder_id === state.me.user.id || canDo('submit') || (m.myTeams || []).includes(l.team_id));
+  // Thao tác gọn: nút chính + danh sách xử lý theo quyền (không làm dòng bảng cao lên)
+  const acts = (l) => {
+    const more = [
+      l.qc_status === 'dat' && (canDo('accept') || canDo('submit')) ? ['tam_giu', 'Tạm giữ'] : null,
+      ['dat', 'tam_giu', 'loi'].includes(l.qc_status) && (canDo('accept') || canDo('submit')) ? ['lam_lai', 'Làm lại'] : null,
+      ['dat', 'tam_giu', 'lam_lai'].includes(l.qc_status) && canDo('accept') ? ['loi', 'Chuyển lỗi'] : null,
+      ['tam_giu', 'lam_lai'].includes(l.qc_status) && canDo('accept') ? ['giai_phong', 'Giải phóng (đạt)'] : null,
+      l.qc_status === 'loi' && canDo('approve') ? ['huy', 'Hủy hàng lỗi'] : null].filter(Boolean);
+    const sel = more.length ? h('select', { 'aria-label': 'Xử lý lô ' + l.code, style: 'width:auto', onchange: (e) => { const v = e.target.value; e.target.value = ''; const x = more.find(y => y[0] === v); if (x) lotAct(l, x[0], x[1])(); } },
+      h('option', { value: '' }, 'Xử lý…'), more.map(([v, t]) => h('option', { value: v }, t))) : null;
+    return h('div', { class: 'actions', style: 'flex-wrap:nowrap' },
+      mayHandover(l) ? h('button', { class: 'btn primary', type: 'button', onclick: handover(l) }, 'Bàn giao') : h('button', { class: 'btn', type: 'button', onclick: () => lotPanel(l.id) }, 'Truy vết'), sel);
+  };
+  const TR_ST = { cho_nhan: 'Chờ ký nhận', da_nhan: 'Đã nhận đủ', nhan_thieu: 'Nhận thiếu', tu_choi: 'Bị từ chối' };
+  const mine = d.transfers.filter(t => t.can_receive);
+  put(root,
+    mine.length ? h('section', { class: 'card', style: 'border-color:var(--blue)' }, h('div', { class: 'card-head' }, h('h2', {}, `Chờ bạn ký nhận (${mine.length})`)),
+      h('div', { style: 'display:flex;flex-direction:column;gap:8px;padding:10px 14px' }, mine.map(t => h('div', { class: 'toolbar' }, h('div', { class: 'left' }, h('strong', {}, `${t.code} · ${nf(t.sent_qty)}`),
+        h('span', { class: 'muted small' }, `${t.order_code} · ${t.from_stage} → ${t.to_stage} · từ ${t.sender_name}`)), h('button', { class: 'btn primary', type: 'button', onclick: receive(t) }, 'Ký nhận'))))) : null,
+    h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Bán thành phẩm · ' + state.me.scope), h('span', { class: 'muted small' }, 'Hàng chưa hoàn tất quy trình; không tính vào thành phẩm hay tồn kho bán. Mỗi đơn vị chỉ nằm ở một nơi.')),
+      h('div', { class: 'kpis' }, kpis.map(([l, v, c, note]) => h('div', { class: 'kpi ' + c }, h('span', { class: 'muted small' }, l), h('b', {}, typeof v === 'number' ? nf(v) : v), note ? h('small', {}, note) : null)))),
+    d.transfers.length ? section('Bàn giao giữa tổ / công đoạn', ['Phiếu', 'Lệnh / lô', 'Từ → đến', 'Người giao → nhận', 'Giao', 'Nhận', 'Chênh lệch', 'Trạng thái', ''], d.transfers.map(t => [t.code, `${t.order_code} · ${t.lot_code}`,
+      `${t.from_stage}${t.from_team ? ' (' + t.from_team + ')' : ''} → ${t.to_stage}${t.to_team ? ' (' + t.to_team + ')' : ''}`, `${t.sender_name} → ${t.receiver_name}`, nf(t.sent_qty), t.received_qty == null ? '—' : nf(t.received_qty),
+      t.diff_qty ? h('span', { class: t.diff_status === 'cho_xu_ly' ? 'risk qua_han' : 'muted' }, `${nf(t.diff_qty)} · ${t.diff_status === 'cho_xu_ly' ? 'chờ xử lý' : t.diff_status === 'tim_thay' ? 'đã tìm thấy' : 'hao hụt'}`) : '—',
+      TR_ST[t.status] + (t.status === 'cho_nhan' ? ` · ${Math.floor((Date.now() - Date.parse(t.created_at)) / 36e5)} giờ` : ''),
+      h('div', { class: 'actions' }, t.can_receive ? h('button', { class: 'btn primary', type: 'button', onclick: receive(t) }, 'Ký nhận') : null, t.can_resolve ? h('button', { class: 'btn', type: 'button', onclick: resolve(t) }, 'Xử lý chênh lệch') : null)])) : null,
+    h('section', { class: 'card filters' }, h('label', { class: 'grow' }, 'Tìm kiếm', search), scopeFilters('btp', m, wf, { stages: true }),
+      field('Tình trạng', select('qc', [['', 'Tất cả']].concat(Object.entries(m.wipQc)), wf.qc, { onchange: setF('qc') })),
+      field('Thời gian tồn', select('old', [['', 'Tất cả'], ['1', `Quá ${d.maxDays} ngày`]], wf.old, { onchange: setF('old') })),
+      h('button', { class: 'btn', type: 'button', onclick: () => { Object.assign(wf, { workshop: '', team: '', stage: '', qc: '', q: '', old: '', page: 1 }); prefs.filters2 = prefs.filters2 || {}; prefs.filters2.btp = { ...wf }; savePrefs(); re(); } }, 'Xóa lọc')),
+    h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Lô bán thành phẩm'), h('span', { class: 'muted small' }, d.total + ' lô')),
+      d.items.length ? h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Mã lô', 'Lệnh / sản phẩm', 'Đã xong → tiếp theo', 'Xưởng / tổ', 'Người giữ / vị trí', 'Số lượng', 'Tình trạng QC', 'Tồn (ngày)'].concat(k.value != null ? ['Giá trị'] : []).concat(['Thao tác']).map(x => h('th', { scope: 'col' }, x)))),
+        h('tbody', {}, d.items.map(l => h('tr', {}, h('td', { 'data-label': 'Mã lô' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); lotPanel(l.id); } }, h('strong', {}, l.code))),
+          h('td', { class: 'wrap', 'data-label': 'Lệnh' }, h('div', {}, h('a', { href: '#', onclick: (e) => { e.preventDefault(); orderPanel(l.order_id); } }, l.order_code), h('div', { class: 'muted small' }, `${l.sku_name}${l.customer_name ? ' · OEM ' + l.customer_name : ''}`))),
+          h('td', { 'data-label': 'Công đoạn' }, `${l.stage_name} → ${l.next_stage_name || 'QC cuối'}`), h('td', { 'data-label': 'Xưởng / tổ' }, h('div', {}, wtag(l.workshop_code), h('div', { class: 'muted small' }, l.team_name || '—'))),
+          h('td', { 'data-label': 'Người giữ' }, h('div', {}, l.holder_name || '—', l.location ? h('div', { class: 'muted small' }, l.location) : null)), h('td', { class: 'num', 'data-label': 'Số lượng' }, `${nf(l.qty)} ${l.unit}`),
+          h('td', { 'data-label': 'Tình trạng' }, qcPill(l.qc_status)), h('td', { class: 'num', 'data-label': 'Tồn' }, l.age_days > d.maxDays ? h('span', { class: 'risk qua_han' }, nf(l.age_days)) : nf(l.age_days)),
+          k.value != null ? h('td', { class: 'num', 'data-label': 'Giá trị' }, fmtMoney(l.value)) : null, h('td', { 'data-label': 'Thao tác' }, acts(l))))))) : h('p', { class: 'empty' }, 'Không có bán thành phẩm trong phạm vi và bộ lọc hiện tại.'),
+      h('div', { class: 'pager' }, h('span', {}, ''), h('div', { style: 'display:flex;gap:6px;align-items:center;flex-wrap:wrap' },
+        h('label', { style: 'flex-direction:row;align-items:center;gap:6px' }, 'Số dòng/trang', select('ps', [[10, '10'], [20, '20'], [50, '50'], [100, '100']], wf.pageSize, { onchange: setF('pageSize') })),
+        h('span', {}, d.total ? `${(d.page - 1) * d.pageSize + 1}–${Math.min(d.total, d.page * d.pageSize)} của ${d.total}` : '0 kết quả'),
+        Array.from({ length: d.pages }, (_, i) => h('button', { class: 'btn' + (i + 1 === d.page ? ' on' : ''), type: 'button', onclick: () => { wf.page = i + 1; re(); } }, i + 1))))));
+}
+const EV_TXT = { tao_lo: 'Tạo lô', ban_giao: 'Bàn giao đi', tra_ve: 'Bị từ chối, trả về', tieu_hao: 'Dùng cho công đoạn sau', hoan_lai: 'Hoàn lại (báo cáo bị trả)', tim_thay: 'Tìm thấy chênh lệch', hao_hut: 'Hao hụt',
+  tach_lo: 'Tách lô', tam_giu: 'Tạm giữ', lam_lai: 'Làm lại', loi: 'Chuyển lỗi', giai_phong: 'Giải phóng', huy: 'Hủy hàng lỗi' };
+function lotPanel(id) {
+  openPanel('Truy vết bán thành phẩm', async (body) => {
+    const d = await api('/api/production/wip/lots/' + id), l = d.lot;
+    put(body,
+      h('div', { class: 'toolbar' }, h('div', { class: 'left' }, h('strong', { style: 'font-size:18px' }, l.code), h('span', { class: 'muted small' }, `${l.order_code} · ${l.sku_name}`)), qcPill(l.qc_status)),
+      h('div', { class: 'dl' }, [['Đã xong', l.stage_name], ['Tiếp theo', l.next_stage_name || 'QC cuối'], ['Xưởng / tổ', `${l.workshop_code} · ${l.team_name || '—'}`], ['Người giữ', l.holder_name || '—'], ['Vị trí', l.location || '—'],
+        ['Số lượng', `${nf(l.qty)} ${l.unit}`], ['Tồn', `${l.age_days} ngày`], ['Chủ hàng', l.customer_name ? 'OEM · ' + l.customer_name : 'Công ty']].concat(l.value != null ? [['Giá trị (theo BOM)', fmtMoney(l.value)]] : []).map(([a, b]) => h('div', {}, h('span', {}, a), b))),
+      h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Nguồn gốc')), h('ul', { class: 'trace', style: 'padding:10px 14px' },
+        d.report ? h('li', {}, `Báo cáo sản lượng ${d.report.code} (${dmy(d.report.work_date)}): thực hiện ${nf(d.report.quantity)}, đạt ${nf(d.report.qc_pass)}, lỗi ${nf(d.report.qc_defect)}`) : null,
+        d.chain.map(c => h('li', {}, `${c.via === 'tach_lo' ? 'Tách từ' : 'Nhận qua ' + c.via + ' từ'} lô ${c.code} · ${c.stage_name}`)), !d.report && !d.chain.length ? h('li', {}, 'Lô gốc') : null)),
+      section('Bàn giao', ['Phiếu', 'Đến công đoạn', 'Giao → nhận', 'Giao', 'Nhận', 'Chênh lệch', 'Lý do'], d.transfers.map(t => [t.code, t.to_stage, `${t.sender_name} → ${t.receiver_name}`, nf(t.sent_qty), t.received_qty == null ? '—' : nf(t.received_qty), t.diff_qty ? nf(t.diff_qty) : '—', t.reason || t.resolve_note || ''])),
+      section('Nhật ký lô', ['Thời gian', 'Sự kiện', 'Số lượng', 'Chứng từ', 'Người', 'Lý do'], d.events.map(e => [new Date(e.at).toLocaleString('vi-VN'), EV_TXT[e.action] || e.action, nf(e.qty), e.ref || '', e.user_name || '', e.reason || ''])));
+  });
+}
+
+// ---------- 08. Yêu cầu nhập thành phẩm ----------
 async function pageFgReceipts(root) {
-  const [list, orders] = await Promise.all([api('/api/production/fg-receipts'), canDo('submit') ? ordersFor(['dang_san_xuat', 'cho_qc', 'cho_nhap_kho']) : []]);
+  const [list, orders, flow] = await Promise.all([api('/api/production/fg-receipts'), canDo('submit') ? ordersFor(['dang_san_xuat', 'cho_qc', 'cho_nhap_kho']) : [], api('/api/production/fg-flow')]);
   const ready = orders.filter(o => o.can_request_import > 0);
   const f = h('form', { class: 'form-grid' }, field('Lệnh (chỉ lệnh có hàng đạt QC chưa nhập)', select('order_id', ready.map(o => [o.id, `${o.code} · ${o.sku_name} · còn đề nghị được ${nf(o.can_request_import)} ${o.unit}`]))),
     field('Số lượng đề nghị nhập', h('input', { name: 'qty', type: 'number', min: 1, required: true })),
     h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Đề nghị nhập kho')));
   f.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(f.querySelector('button[type=submit]'), '/api/production/fg-receipts', Object.fromEntries(new FormData(f)), r => `Đã lập ${r.code}, chờ kho xác nhận`)) render(); });
-  const confirmFg = (x) => async (e) => {
-    const mode = prompt(`Xác nhận ${x.code}: đề nghị ${nf(x.requested_qty)} ${x.unit}.\nGõ: du · thieu · tu_choi`, 'du'); if (!mode) return;
-    const b = { mode: mode.trim() };
-    if (b.mode === 'thieu') { b.received_qty = Number(prompt('Số thực nhận:', '')); b.reason = prompt('Lý do (bắt buộc):', ''); if (!b.reason) return; }
-    if (b.mode === 'tu_choi') { b.reason = prompt('Lý do từ chối (bắt buộc):', ''); if (!b.reason) return; }
-    if (await tx(e.currentTarget, `/api/production/fg-receipts/${x.id}/confirm`, b, 'Đã xác nhận nhập kho')) render();
-  };
+  const confirmFg = (x) => () => openPanel('Kho kiểm đếm · ' + x.code, (body, close) => {
+    const g = h('form', { class: 'form-grid' }, field('Kết quả kiểm đếm', select('mode', [['du', `Nhận đủ phần còn lại (${nf(x.remaining)})`], ['mot_phan', 'Nhận một phần – phần còn lại vẫn chờ'], ['thieu', 'Nhận thiếu – đóng phiếu'], ['tu_choi', 'Từ chối']])),
+      field('Số nhận lần này', h('input', { name: 'received_qty', type: 'number', min: 0, max: x.remaining })), field('Lý do (bắt buộc khi thiếu / từ chối)', h('input', { name: 'reason' })),
+      h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Xác nhận nhập kho')));
+    g.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(g.querySelector('button[type=submit]'), `/api/production/fg-receipts/${x.id}/confirm`, Object.fromEntries(new FormData(g)), r => `${FG_STATUS[r.status]} · lũy kế ${nf(r.received_qty)}`)) { close(); render(); } });
+    put(body, h('p', { class: 'muted small' }, `${x.order_code} · ${x.sku_name}: đề nghị ${nf(x.requested_qty)} ${x.unit}, đã nhận ${nf(x.received_qty || 0)}. Chỉ số kho xác nhận mới cập nhật tồn kho thành phẩm.`), g,
+      x.confirms.length ? section('Các lần xác nhận', ['Thời gian', 'Cách', 'Số lượng', 'Người xác nhận', 'Lý do'], x.confirms.map(c => [new Date(c.at).toLocaleString('vi-VN'), c.mode, nf(c.qty), c.by_name, c.reason || ''])) : null);
+  });
+  const t = flow.totals;
   put(root,
-    canDo('submit') ? h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Đề nghị nhập thành phẩm'), h('span', { class: 'muted small' }, 'Chỉ hàng đạt QC; kho kiểm đếm và xác nhận số thực nhận; hàng OEM giữ riêng theo hợp đồng')),
+    h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Luồng thành phẩm'), h('span', { class: 'muted small' }, 'Cùng chứng từ nguồn với Báo cáo sản lượng, QC và Kho thành phẩm (nhóm 04)')),
+      h('div', { class: 'kpis flow' }, [['Đã sản xuất', t.produced, 'công đoạn cuối'], ['Chờ QC', t.waiting_qc, ''], ['Đạt QC', t.qc_pass, ''], ['Lỗi', t.defect, ''], ['Đã đề nghị', t.requested, ''], ['Chờ nhập', t.pending_import, 'kho chưa xác nhận'], ['Đã nhập', t.imported, ''], ['Còn thiếu đạt QC', t.missing_qc, ''], ['Còn chờ nhập kho', t.waiting_import, 'đạt QC − đã nhập']]
+        .map(([l, v, n]) => h('div', { class: 'kpi' }, h('span', { class: 'muted small' }, l), h('b', {}, nf(v)), n ? h('small', {}, n) : null)))),
+    canDo('submit') ? h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Đề nghị nhập thành phẩm'), h('span', { class: 'muted small' }, 'Chỉ hàng đạt QC; kho kiểm đếm và xác nhận đủ / một phần / thiếu / từ chối; hàng OEM giữ riêng theo hợp đồng')),
       ready.length ? f : h('p', { class: 'empty' }, 'Không có lệnh nào còn hàng đạt QC chưa đề nghị nhập.')) : null,
     h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Phiếu nhập thành phẩm'), h('span', { class: 'muted small' }, list.length + ' phiếu')),
-      list.length ? h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Số', 'Lệnh', 'Sản phẩm', 'Chủ hàng', 'Kho', 'Đề nghị', 'Thực nhận', 'Người đề nghị', 'Trạng thái'].map(x => h('th', { scope: 'col' }, x)))),
+      list.length ? h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Số', 'Lệnh', 'Sản phẩm', 'Tổ', 'Chủ hàng', 'Kho', 'Đề nghị', 'Đã nhận', 'Còn chờ', 'Người đề nghị', 'Trạng thái'].map(x => h('th', { scope: 'col' }, x)))),
         h('tbody', {}, list.map(x => h('tr', {}, h('td', { 'data-label': 'Số' }, x.code), h('td', { 'data-label': 'Lệnh' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); orderPanel(x.order_id); } }, x.order_code)),
-          h('td', { 'data-label': 'Sản phẩm' }, x.sku_name), h('td', { 'data-label': 'Chủ hàng' }, x.order_type === 'oem' ? `OEM · ${x.customer_name}` : 'Công ty'), h('td', { 'data-label': 'Kho' }, x.warehouse_code),
-          h('td', { class: 'num', 'data-label': 'Đề nghị' }, `${nf(x.requested_qty)} ${x.unit}`), h('td', { class: 'num', 'data-label': 'Thực nhận' }, x.received_qty == null ? '—' : nf(x.received_qty)), h('td', { 'data-label': 'Người đề nghị' }, x.requested_by_name),
-          h('td', { 'data-label': 'Trạng thái' }, x.can_confirm ? h('button', { class: 'btn primary', type: 'button', onclick: confirmFg(x) }, 'Kho xác nhận') : FG_STATUS[x.status] || x.status)))))) : h('p', { class: 'empty' }, 'Chưa có phiếu.')));
+          h('td', { 'data-label': 'Sản phẩm' }, x.sku_name), h('td', { 'data-label': 'Tổ' }, x.team_name || '—'), h('td', { 'data-label': 'Chủ hàng' }, x.order_type === 'oem' ? `OEM · ${x.customer_name}` : 'Công ty'), h('td', { 'data-label': 'Kho' }, x.warehouse_code),
+          h('td', { class: 'num', 'data-label': 'Đề nghị' }, `${nf(x.requested_qty)} ${x.unit}`), h('td', { class: 'num', 'data-label': 'Đã nhận' }, x.received_qty == null ? '—' : nf(x.received_qty)),
+          h('td', { class: 'num', 'data-label': 'Còn chờ' }, ['cho_kho_xac_nhan', 'nhap_mot_phan'].includes(x.status) ? nf(x.remaining) : '—'), h('td', { 'data-label': 'Người đề nghị' }, x.requested_by_name),
+          h('td', { 'data-label': 'Trạng thái' }, x.can_confirm ? h('div', { class: 'actions' }, FG_STATUS[x.status], h('button', { class: 'btn primary', type: 'button', onclick: confirmFg(x) }, 'Kho xác nhận')) : FG_STATUS[x.status] || x.status)))))) : h('p', { class: 'empty' }, 'Chưa có phiếu.')));
 }
 
-// ---------- 08. Tiến độ sản xuất ----------
+// ---------- 09. Tiến độ sản xuất: theo tổ và theo lệnh, dự báo thiếu hàng ----------
+const pgf = { workshop: '', team: '', by: 'team' };
 async function pageProgress(root) {
-  const r = await api('/api/production/orders?pageSize=100');
-  const act = r.items.filter(o => !['hoan_thanh', 'da_dong', 'huy', 'nhap'].includes(o.status));
-  put(root, h('section', { class: 'card' }, h('div', { class: 'kpis' }, [['Lệnh đang theo dõi', act.length, ''], ['Quá hạn', r.kpi.qua_han, 'bad'], ['Nguy cơ chậm', r.kpi.nguy_co, 'warn'], ['Còn thiếu đạt QC', act.reduce((a, o) => a + o.missing_qc, 0), '']]
-    .map(([l, v, c]) => h('div', { class: 'kpi ' + c }, h('span', { class: 'muted small' }, l), h('b', {}, nf(v)))))),
-    h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Tiến độ từng lệnh'), h('span', { class: 'muted small' }, 'Nguy cơ chậm: tốc độ đạt QC thực tế thấp hơn tốc độ cần để kịp hạn. Không tự đổi hạn giao khách.')),
-      h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Lệnh', 'Sản phẩm', 'Xưởng', 'Kế hoạch', 'Đạt QC', 'Còn thiếu', 'Chờ nhập', 'Hạn', 'Tiến độ', 'Trạng thái'].map(x => h('th', { scope: 'col' }, x)))),
-        h('tbody', {}, act.map(o => h('tr', {}, h('td', { 'data-label': 'Lệnh' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); orderPanel(o.id); } }, h('strong', {}, o.code))), h('td', { class: 'wrap', 'data-label': 'Sản phẩm' }, o.sku_name),
-          h('td', { 'data-label': 'Xưởng' }, wtag(o.workshop_code)), h('td', { class: 'num', 'data-label': 'Kế hoạch' }, nf(o.plan_qty)), h('td', { class: 'num', 'data-label': 'Đạt QC' }, nf(o.qc_pass)), h('td', { class: 'num', 'data-label': 'Còn thiếu' }, nf(o.missing_qc)),
-          h('td', { class: 'num', 'data-label': 'Chờ nhập' }, nf(o.waiting_import)), h('td', { 'data-label': 'Hạn' }, dueCell2(o)), h('td', { 'data-label': 'Tiến độ' }, progressBar(o)), h('td', { 'data-label': 'Trạng thái' }, stPill(o)))))))));
+  const m = await meta(); loadF('tien-do', pgf);
+  const d = await api('/api/production/progress?' + qs({ workshop: pgf.workshop, team: pgf.team, by: 'team' }));
+  const orders = d.orders || d.items;
+  const setBy = (v) => () => { pgf.by = v; prefs.filters2 = prefs.filters2 || {}; prefs.filters2['tien-do'] = { ...pgf }; savePrefs(); render(); };
+  const late = orders.filter(o => o.risk === 'qua_han').length, risk = orders.filter(o => o.risk === 'nguy_co').length;
+  const teamTable = h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Tổ', 'Số lệnh', 'Kế hoạch', 'Đạt QC', 'Đã nhập', 'Còn thiếu đạt QC', 'Chờ nhập kho', 'Bán thành phẩm', 'Dự báo thiếu', 'Quá hạn / nguy cơ', 'Tiến độ'].map(x => h('th', { scope: 'col' }, x)))),
+    h('tbody', {}, d.items.map(t => h('tr', {}, h('td', { 'data-label': 'Tổ' }, h('strong', {}, t.team_name)), h('td', { class: 'num', 'data-label': 'Số lệnh' }, t.orders), h('td', { class: 'num', 'data-label': 'Kế hoạch' }, nf(t.plan)),
+      h('td', { class: 'num', 'data-label': 'Đạt QC' }, nf(t.qc_pass)), h('td', { class: 'num', 'data-label': 'Đã nhập' }, nf(t.imported)), h('td', { class: 'num', 'data-label': 'Còn thiếu' }, nf(t.missing_qc)), h('td', { class: 'num', 'data-label': 'Chờ nhập' }, nf(t.waiting_import)),
+      h('td', { class: 'num', 'data-label': 'BTP' }, nf(t.wip)), h('td', { class: 'num', 'data-label': 'Dự báo thiếu' }, t.shortage ? h('span', { class: 'risk nguy_co' }, nf(t.shortage)) : '0'),
+      h('td', { 'data-label': 'Quá hạn / nguy cơ' }, `${t.late} / ${t.at_risk}`), h('td', { 'data-label': 'Tiến độ' }, progressBar({ progress: t.progress, qc_pass: t.qc_pass, plan_qty: t.plan })))))));
+  const orderTable = h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Lệnh', 'Sản phẩm', 'Xưởng / Tổ', 'Kế hoạch', 'Đạt QC', 'Đã nhập', 'Còn thiếu', 'Chờ nhập', 'Hạn', 'Dự báo đến hạn', 'Lý do có thể thiếu', 'Tiến độ'].map(x => h('th', { scope: 'col' }, x)))),
+    h('tbody', {}, orders.map(o => h('tr', {}, h('td', { 'data-label': 'Lệnh' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); orderPanel(o.id); } }, h('strong', {}, o.code))), h('td', { class: 'wrap', 'data-label': 'Sản phẩm' }, o.sku_name),
+      h('td', { 'data-label': 'Xưởng / Tổ' }, h('div', {}, wtag(o.workshop_code), h('div', { class: 'muted small' }, o.team_name))), h('td', { class: 'num', 'data-label': 'Kế hoạch' }, nf(o.plan)), h('td', { class: 'num', 'data-label': 'Đạt QC' }, nf(o.qc_pass)),
+      h('td', { class: 'num', 'data-label': 'Đã nhập' }, nf(o.imported)), h('td', { class: 'num', 'data-label': 'Còn thiếu' }, nf(o.missing_qc)), h('td', { class: 'num', 'data-label': 'Chờ nhập' }, nf(o.waiting_import)),
+      h('td', { 'data-label': 'Hạn' }, dueCell2(o)), h('td', { class: 'num', 'data-label': 'Dự báo' }, o.forecast == null ? '—' : h('div', {}, nf(o.forecast), o.shortage ? h('div', { class: 'risk nguy_co' }, 'thiếu ' + nf(o.shortage)) : null)),
+      h('td', { 'data-label': 'Lý do' }, o.reasons.length ? h('div', { class: 'reasons' }, o.reasons.map(r => h('span', {}, r))) : '—'),
+      h('td', { 'data-label': 'Tiến độ' }, progressBar({ progress: o.progress, qc_pass: o.qc_pass, plan_qty: o.plan })))))));
+  put(root,
+    h('section', { class: 'card' }, h('div', { class: 'kpis' }, [['Lệnh đang theo dõi', orders.length, ''], ['Quá hạn', late, 'bad'], ['Nguy cơ chậm', risk, 'warn'], ['Còn thiếu đạt QC', orders.reduce((a, o) => a + o.missing_qc, 0), ''], ['Dự báo thiếu đến hạn', orders.reduce((a, o) => a + (o.shortage || 0), 0), 'warn']]
+      .map(([l, v, c]) => h('div', { class: 'kpi ' + c }, h('span', { class: 'muted small' }, l), h('b', {}, nf(v)))))),
+    h('section', { class: 'card filters' }, scopeFilters('tien-do', m, pgf),
+      h('div', { class: 'seg', role: 'group', 'aria-label': 'Xem theo' }, h('button', { type: 'button', class: pgf.by === 'team' ? 'on' : '', onclick: setBy('team') }, 'Theo tổ'), h('button', { type: 'button', class: pgf.by === 'order' ? 'on' : '', onclick: setBy('order') }, 'Theo lệnh'))),
+    h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, pgf.by === 'team' ? 'Tiến độ từng tổ' : 'Tiến độ từng lệnh'),
+      h('span', { class: 'muted small' }, 'Dự báo = đạt QC + tốc độ đạt QC bình quân × số ngày còn lại; lý do lấy từ NVL, lịch/ca, QC, bàn giao, đóng gói. Không tự đổi hạn giao khách.')),
+      pgf.by === 'team' ? teamTable : orderTable));
 }
 
-// ---------- 09. Thống kê sản xuất ----------
-const sf = { from: new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10), to: new Date().toISOString().slice(0, 10), period: 'all', by: 'workshop' };
+// ---------- 10. Thống kê sản xuất ----------
+const sf = { from: new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10), to: new Date().toISOString().slice(0, 10), period: 'all', by: 'workshop', team: '', workshop: '' };
 async function pageStats(root) {
-  const d = await api('/api/production/stats?' + new URLSearchParams(sf));
-  const ch = (k) => (e) => { sf[k] = e.target.value; render(); };
-  const BY = { workshop: 'Xưởng', sku: 'SKU', order: 'Lệnh', worker: 'Người', brand: 'Thương hiệu', stage: 'Công đoạn' };
+  const m = await meta(); loadF('thong-ke', sf);
+  const d = await api('/api/production/stats?' + qs(sf));
+  const ch = (k) => (e) => { sf[k] = e.target.value; prefs.filters2 = prefs.filters2 || {}; prefs.filters2['thong-ke'] = { ...sf }; savePrefs(); render(); };
+  const BY = { workshop: 'Xưởng', team: 'Tổ', worker: 'Nhân viên', stage: 'Công đoạn', sku: 'SKU', brand: 'Thương hiệu', oem: 'OEM / nội bộ', order: 'Lệnh' };
+  const units = [...new Set(d.rows.flatMap(r => r.units))];
   const tot = d.rows.reduce((a, r) => ({ done: a.done + r.qty_done, qc: a.qc + r.qc_pass_final, def: a.def + r.defect }), { done: 0, qc: 0, def: 0 });
+  const one = units.length <= 1;
   put(root,
     h('section', { class: 'card filters' }, field('Từ ngày', h('input', { type: 'date', value: sf.from, onchange: ch('from') })), field('Đến ngày', h('input', { type: 'date', value: sf.to, onchange: ch('to') })),
       field('Kỳ', select('period', [['all', 'Toàn kỳ'], ['day', 'Ngày'], ['week', 'Tuần'], ['month', 'Tháng']], sf.period, { onchange: ch('period') })),
-      field('Theo', select('by', Object.entries(BY), sf.by, { onchange: ch('by') }))),
-    h('section', { class: 'card' }, h('div', { class: 'kpis' }, [['Sản lượng thực hiện (mọi công đoạn)', tot.done], ['Thành phẩm đạt QC (công đoạn cuối)', tot.qc], ['Lỗi', tot.def]].map(([l, v]) => h('div', { class: 'kpi' }, h('span', { class: 'muted small' }, l), h('b', {}, nf(v)))))),
-    h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, `Thống kê theo ${BY[d.by].toLowerCase()}`), h('span', { class: 'muted small' }, 'Từ báo cáo sản lượng; bấm mã lệnh để mở chứng từ nguồn')),
-      d.rows.length ? h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Kỳ', BY[d.by], 'Thực hiện', 'Đạt QC (cuối)', 'Lỗi', 'Số báo cáo', 'Lệnh nguồn'].map(x => h('th', { scope: 'col' }, x)))),
-        h('tbody', {}, d.rows.map(r => h('tr', {}, h('td', { 'data-label': 'Kỳ' }, r.period), h('td', { 'data-label': BY[d.by] }, `${r.key} · ${r.label}`), h('td', { class: 'num', 'data-label': 'Thực hiện' }, nf(r.qty_done)),
-          h('td', { class: 'num', 'data-label': 'Đạt QC' }, nf(r.qc_pass_final)), h('td', { class: 'num', 'data-label': 'Lỗi' }, nf(r.defect)), h('td', { class: 'num', 'data-label': 'Báo cáo' }, r.reports),
+      field('Theo', select('by', Object.entries(BY), sf.by, { onchange: ch('by') })), scopeFilters('thong-ke', m, sf)),
+    h('section', { class: 'card' }, h('div', { class: 'kpis' }, (one ? [['Sản lượng thực hiện (mọi công đoạn)', nf(tot.done) + ' ' + (units[0] || '')], ['Thành phẩm đạt QC (công đoạn cuối)', nf(tot.qc) + ' ' + (units[0] || '')], ['Lỗi', nf(tot.def)]]
+      : [['Đơn vị tính khác nhau', units.join(', ')], ['Tổng không cộng chung', 'Xem từng dòng']]).concat([['Hao hụt bán thành phẩm', nf(d.wip_loss)], ['Tỷ lệ lỗi', tot.done ? (Math.round(tot.def / tot.done * 1000) / 10).toLocaleString('vi-VN') + '%' : '—']])
+      .map(([l, v]) => h('div', { class: 'kpi' }, h('span', { class: 'muted small' }, l), h('b', { style: 'font-size:20px' }, v))))),
+    h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, `Thống kê theo ${BY[d.by].toLowerCase()}`), h('span', { class: 'muted small' }, 'Từ báo cáo sản lượng; chỉ công đoạn cuối là thành phẩm; bấm mã lệnh để mở chứng từ nguồn')),
+      d.rows.length ? h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Kỳ', BY[d.by], 'ĐVT', 'Thực hiện', 'Đạt QC (cuối)', 'Lỗi', 'Tỷ lệ lỗi', 'Làm lại', 'Năng suất / người-ngày', 'Số báo cáo', 'Lệnh nguồn'].map(x => h('th', { scope: 'col' }, x)))),
+        h('tbody', {}, d.rows.map(r => h('tr', {}, h('td', { 'data-label': 'Kỳ' }, r.period), h('td', { 'data-label': BY[d.by] }, `${r.key} · ${r.label}`),
+          h('td', { 'data-label': 'ĐVT' }, r.mixed_units ? h('span', { class: 'risk nguy_co', title: 'Nhóm có nhiều đơn vị tính; không cộng chung' }, r.units.join(' + ')) : r.units.join('')),
+          h('td', { class: 'num', 'data-label': 'Thực hiện' }, nf(r.qty_done)), h('td', { class: 'num', 'data-label': 'Đạt QC' }, nf(r.qc_pass_final)), h('td', { class: 'num', 'data-label': 'Lỗi' }, nf(r.defect)),
+          h('td', { class: 'num', 'data-label': 'Tỷ lệ lỗi' }, r.defect_rate == null ? '—' : r.defect_rate.toLocaleString('vi-VN') + '%'), h('td', { class: 'num', 'data-label': 'Làm lại' }, nf(r.rework)),
+          h('td', { class: 'num', 'data-label': 'Năng suất' }, r.productivity == null ? '—' : nf(r.productivity)), h('td', { class: 'num', 'data-label': 'Báo cáo' }, r.reports),
           h('td', { class: 'wrap', 'data-label': 'Lệnh nguồn' }, r.orders.map(c => h('a', { href: '#', style: 'margin-right:6px', onclick: async (e) => { e.preventDefault(); const x = await api('/api/production/orders?pageSize=100&q=' + encodeURIComponent(c)); if (x.items[0]) orderPanel(x.items[0].id); } }, c)))))))) : h('p', { class: 'empty' }, 'Không có báo cáo sản lượng trong khoảng này.')));
 }
 
