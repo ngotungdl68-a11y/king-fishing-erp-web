@@ -4699,9 +4699,106 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
         const chain = (...mw) => mw;
         const partner = (id) => db.prepare("SELECT * FROM customers WHERE id = ? AND active = 1").get(Number(id));
         const wh = (id) => db.prepare("SELECT * FROM warehouses WHERE id = ? AND active = 1").get(Number(id));
+        const USAGE = [
+          ["stock_moves", "phi\u1EBFu nh\u1EADp/xu\u1EA5t kho"],
+          ["bom_items", "\u0111\u1ECBnh m\u1EE9c BOM"],
+          ["material_request_lines", "y\xEAu c\u1EA7u c\u1EA5p v\u1EADt t\u01B0"],
+          ["purchase_request_lines", "\u0111\u1EC1 ngh\u1ECB mua"],
+          ["purchase_order_lines", "\u0111\u01A1n mua"],
+          ["report_materials", "b\xE1o c\xE1o s\u1EA3n l\u01B0\u1EE3ng"],
+          ["consumable_cycles", "chu k\u1EF3 v\u1EADt t\u01B0 ph\u1EE5"],
+          ["item_conversions", "phi\u1EBFu chuy\u1EC3n \u0111\u1ED5i"]
+        ];
+        const usageOf = (mid) => USAGE.map(([t, l]) => [l, db.prepare(`SELECT COUNT(*) n FROM ${t} WHERE material_id = ?`).get(mid).n]).filter((x) => x[1] > 0);
         app.get("/api/catalog03/items", viewAuth, (req, res) => {
           const t = req.query.type === "btp" ? "category = 'ban_thanh_pham'" : "category != 'ban_thanh_pham'";
-          res.json(db.prepare(`SELECT m.*, (SELECT misa_code FROM misa_map WHERE object_type = 'vat_tu' AND local_code = m.code) AS misa_code FROM materials m WHERE active = 1 AND ${t} ORDER BY category, code`).all().map((r) => strip(req.ctx, r)));
+          const all = req.query.all === "1" && can(req.ctx, "manage_catalog");
+          res.json(db.prepare(`SELECT m.*, (SELECT misa_code FROM misa_map WHERE object_type = 'vat_tu' AND local_code = m.code) AS misa_code FROM materials m WHERE ${all ? "1=1" : "active = 1"} AND ${t} ORDER BY active DESC, category, code`).all().map((r) => {
+            const u = all ? usageOf(r.id) : [];
+            return strip(req.ctx, { ...r, used: u.length > 0, usage: u.map(([l, n]) => `${n} ${l}`) });
+          }));
+        });
+        app.patch("/api/catalog03/items/:id", need("manage_catalog"), (req, res) => {
+          const m = db.prepare("SELECT * FROM materials WHERE id = ?").get(Number(req.params.id));
+          if (!m) return res.status(404).json({ error: "Kh\xF4ng c\xF3 v\u1EADt t\u01B0 n\xE0y." });
+          const b = req.body || {}, v = {}, used = usageOf(m.id);
+          const fail = (code, msg) => res.status(409).json({ error: msg, code });
+          if ("code" in b) {
+            const c = String(b.code || "").trim().toUpperCase();
+            if (!/^[A-Z0-9._-]{1,30}$/.test(c)) return res.status(400).json({ error: "M\xE3 ch\u1EC9 g\u1ED3m ch\u1EEF, s\u1ED1, d\u1EA5u . _ - (t\u1ED1i \u0111a 30 k\xFD t\u1EF1).", code: "BAD_CODE" });
+            if (c !== m.code) {
+              if (used.length) return fail("CODE_LOCKED", `M\xE3 ${m.code} \u0111\xE3 d\xF9ng tr\xEAn ${used.map(([l, n]) => n + " " + l).join(", ")} \u2014 kh\xF4ng \u0111\u1ED5i m\xE3 \u0111\u01B0\u1EE3c (ch\u1EE9ng t\u1EEB c\u0169 s\u1EBD sai). C\xF3 th\u1EC3 s\u1EEDa t\xEAn.`);
+              if (db.prepare("SELECT 1 FROM materials WHERE code = ? AND id != ?").get(c, m.id)) return fail("DUPLICATE_CODE", `M\xE3 ${c} \u0111\xE3 c\xF3.`);
+              v.code = c;
+            }
+          }
+          if ("name" in b) {
+            const n = String(b.name || "").trim();
+            if (!n || n.length > 200) return res.status(400).json({ error: "T\xEAn kh\xF4ng \u0111\u01B0\u1EE3c \u0111\u1EC3 tr\u1ED1ng.", code: "BAD_FIELD" });
+            v.name = n;
+          }
+          if ("unit" in b) {
+            const u = String(b.unit || "").trim();
+            if (!u) return res.status(400).json({ error: "\u0110\u01A1n v\u1ECB kh\xF4ng \u0111\u01B0\u1EE3c \u0111\u1EC3 tr\u1ED1ng.", code: "BAD_FIELD" });
+            if (u !== m.unit && db.prepare("SELECT 1 FROM stock_moves WHERE material_id = ?").get(m.id)) return fail("UNIT_LOCKED", `\u0110\xE3 c\xF3 phi\u1EBFu kho theo \u0111\u01A1n v\u1ECB "${m.unit}", kh\xF4ng \u0111\u1ED5i \u0111\u01A1n v\u1ECB nh\u1EADp kho \u0111\u01B0\u1EE3c. D\xF9ng "\u0110\u01A1n v\u1ECB khi s\u1EED d\u1EE5ng" v\xE0 "H\u1EC7 s\u1ED1 quy \u0111\u1ED5i" n\u1EBFu c\u1EA7n.`);
+            v.unit = u;
+          }
+          if ("category" in b && m.category !== "ban_thanh_pham") {
+            if (!["chinh", "phu", "bao_bi"].includes(b.category)) return res.status(400).json({ error: "Nh\xF3m v\u1EADt t\u01B0 kh\xF4ng h\u1EE3p l\u1EC7." });
+            v.category = b.category;
+          }
+          if ("consume_method" in b && m.category !== "ban_thanh_pham") {
+            if (!["dinh_muc", "chu_ky", "dong_goi"].includes(b.consume_method)) return res.status(400).json({ error: "C\xE1ch t\xEDnh ti\xEAu hao kh\xF4ng h\u1EE3p l\u1EC7." });
+            v.consume_method = b.consume_method;
+          }
+          for (const k of ["use_unit", "group_name"]) if (k in b) v[k] = b[k] === "" || b[k] == null ? null : String(b[k]).trim().slice(0, 100);
+          for (const k of ["conv_factor", "min_stock"]) if (k in b) {
+            const x = b[k] === "" || b[k] == null ? k === "min_stock" ? 0 : null : Number(b[k]);
+            if (x != null && !(x >= 0)) return res.status(400).json({ error: "S\u1ED1 kh\xF4ng h\u1EE3p l\u1EC7." });
+            v[k] = x;
+          }
+          if ("unit_price" in b && req.ctx.sensitive) {
+            const x = b.unit_price === "" || b.unit_price == null ? null : Math.round(Number(b.unit_price));
+            if (x != null && !(x >= 0)) return res.status(400).json({ error: "Gi\xE1 v\u1ED1n kh\xF4ng h\u1EE3p l\u1EC7." });
+            v.unit_price = x;
+          }
+          if ("active" in b) {
+            const act = b.active ? 1 : 0;
+            if (!act) {
+              const onHand = db.prepare(`SELECT COALESCE(SUM((CASE WHEN move_type = 'nhap' THEN 1 ELSE -1 END) * COALESCE(received_qty, quantity)), 0) v FROM stock_moves WHERE material_id = ? AND status IN ('da_ky_nhan','nhan_thieu')`).get(m.id).v;
+              if (onHand > 1e-9) return fail("HAS_STOCK", `C\xF2n t\u1ED3n ${Math.round(onHand * 1e3) / 1e3} ${m.unit} trong kho. Xu\u1EA5t h\u1EBFt ho\u1EB7c \u0111i\u1EC1u ch\u1EC9nh t\u1ED3n tr\u01B0\u1EDBc khi ng\u1EEBng s\u1EED d\u1EE5ng.`);
+              const bom = db.prepare(`SELECT k.code, b.version FROM bom_items bi JOIN boms b ON b.id = bi.bom_id JOIN skus k ON k.id = b.sku_id WHERE bi.material_id = ? AND b.status = 'da_duyet'
+          AND b.id = (SELECT id FROM boms WHERE sku_id = b.sku_id AND status = 'da_duyet' ORDER BY version DESC LIMIT 1)`).all(m.id);
+              if (bom.length) return fail("IN_BOM", `\u0110ang c\xF3 trong \u0111\u1ECBnh m\u1EE9c \u0111ang d\xF9ng: ${bom.map((x) => x.code + " v" + x.version).join(", ")}. L\u1EADp BOM m\u1EDBi kh\xF4ng c\xF3 v\u1EADt t\u01B0 n\xE0y tr\u01B0\u1EDBc.`);
+            }
+            v.active = act;
+          }
+          const cols = Object.keys(v).filter((k) => v[k] !== m[k]);
+          if (!cols.length) return res.json({ ok: true });
+          db.prepare(`UPDATE materials SET ${cols.map((c) => c + " = ?").join(", ")} WHERE id = ?`).run(...cols.map((c) => v[c]), m.id);
+          if (v.code && v.code !== m.code) db.prepare(`UPDATE misa_map SET local_code = ? WHERE object_type = 'vat_tu' AND local_code = ?`).run(v.code, m.code);
+          audit(db, {
+            user: req.ctx.user,
+            action: "active" in v && cols.includes("active") ? v.active ? "dung_lai_vat_tu" : "ngung_vat_tu" : "sua_vat_tu",
+            objectType: "materials",
+            objectCode: m.code,
+            changes: Object.fromEntries(cols.map((c) => [c, [m[c], v[c]]])),
+            reason: b.reason || null,
+            ip: req.ip
+          });
+          res.json({ ok: true });
+        });
+        app.delete("/api/catalog03/items/:id", need("manage_catalog"), (req, res) => {
+          const m = db.prepare("SELECT * FROM materials WHERE id = ?").get(Number(req.params.id));
+          if (!m) return res.status(404).json({ error: "Kh\xF4ng c\xF3 v\u1EADt t\u01B0 n\xE0y." });
+          const used = usageOf(m.id);
+          if (used.length) return res.status(409).json({ error: `Kh\xF4ng x\xF3a \u0111\u01B0\u1EE3c: ${m.code} \u0111\xE3 c\xF3 ${used.map(([l, n]) => n + " " + l).join(", ")}. H\xE3y d\xF9ng "Ng\u1EEBng s\u1EED d\u1EE5ng".`, code: "IN_USE" });
+          const reason = String((req.body || {}).reason || "").trim();
+          if (!reason) return res.status(400).json({ error: "Ghi l\xFD do x\xF3a.", code: "REASON_REQUIRED" });
+          db.prepare(`DELETE FROM misa_map WHERE object_type = 'vat_tu' AND local_code = ?`).run(m.code);
+          db.prepare("DELETE FROM materials WHERE id = ?").run(m.id);
+          audit(db, { user: req.ctx.user, action: "xoa_vat_tu_tao_nham", objectType: "materials", objectCode: m.code, changes: m, reason, ip: req.ip });
+          res.json({ ok: true });
         });
         app.get("/api/catalog03/finished", viewAuth, (req, res) => {
           res.json(db.prepare(`SELECT k.id, k.code, k.name, k.unit, k.kind, k.product_group, k.safety_stock, b.name AS brand_name,

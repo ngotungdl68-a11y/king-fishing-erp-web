@@ -25,25 +25,50 @@ const linesEditor = (opts, cols) => { // dòng hàng động: [{name,label,type}
 // =========================== 03. DANH MỤC SẢN XUẤT ===========================
 async function pageMatList(root, type) {
   const isBtp = type === 'btp';
-  const [rows, conv, fin, whs] = await Promise.all([api('/api/catalog03/items?type=' + type), isBtp ? [] : api('/api/conversions'), isBtp ? [] : api('/api/catalog03/finished'), api('/api/catalog/warehouses')]);
+  const [rows, conv, fin, whs] = await Promise.all([api('/api/catalog03/items?type=' + type + (canDo('manage_catalog') ? '&all=1' : '')), isBtp ? [] : api('/api/conversions'), isBtp ? [] : api('/api/catalog03/finished'), api('/api/catalog/warehouses')]);
   const CAT = { chinh: 'NVL chính', phu: 'Vật tư phụ', bao_bi: 'Bao bì', ban_thanh_pham: 'Bán thành phẩm' }, MET = { dinh_muc: 'Theo định mức', chu_ky: 'Theo chu kỳ', dong_goi: 'Theo số hộp' };
-  const add = canDo('manage_catalog') ? (() => {
-    const W = isBtp ? 'bán thành phẩm' : 'nguyên vật liệu';
-    const f = h('form', { class: 'form-grid' },
-      fieldH(`Mã ${W} *`, h('input', { name: 'code', required: true }), 'Viết liền, chỉ gồm chữ, số, dấu - _ . (không dấu tiếng Việt). Không trùng mã đã có.', isBtp ? 'VD: BTP-THEO-RS6' : 'VD: LUOI-06'),
-      fieldH(`Tên ${W} *`, h('input', { name: 'name', required: true }), isBtp ? 'Tên hàng làm dở, ghi rõ đã qua công đoạn nào.' : 'Tên đầy đủ, ghi rõ quy cách (cỡ, độ dày, màu…).', isBtp ? 'VD: Thẻo RS #6 đã buộc lưỡi, chưa hoàn thiện' : 'VD: Lưỡi câu #6 thép carbon'),
-      fieldH('Đơn vị tính khi nhập kho *', h('input', { name: 'unit', required: true }), 'Đơn vị ghi trên phiếu nhập và dùng để theo dõi tồn kho.', isBtp ? 'VD: bộ, cái' : 'VD: cái, cuộn, m, kg'),
-      isBtp ? null : fieldH('Nhóm vật tư', select('category', [['chinh', 'NVL chính (lưỡi, cước…)'], ['phu', 'Vật tư phụ tiêu hao (keo, dây dù…)'], ['bao_bi', 'Bao bì (hộp, tem, mã vạch…)']]), 'NVL chính tạo nên sản phẩm; vật tư phụ dùng ít, khó đo theo từng bộ; bao bì dùng khi đóng gói.'),
-      isBtp ? null : fieldH('Cách tính tiêu hao', select('consume_method', [['dinh_muc', 'Theo định mức từng bộ'], ['chu_ky', 'Theo chu kỳ sử dụng'], ['dong_goi', 'Theo số hộp khi đóng gói']]), 'Định mức từng bộ: lưỡi, cước. Chu kỳ: keo, dây dù (cấp một lần dùng nhiều ngày). Số hộp: hộp, tem.'),
-      fieldH('Đơn vị khi sử dụng', h('input', { name: 'use_unit' }), 'Chỉ nhập khi sản xuất dùng đơn vị khác đơn vị nhập kho. Bỏ trống nếu giống nhau.', 'VD: nhập theo m, dùng theo cm'),
-      fieldH('Hệ số quy đổi', h('input', { name: 'conv_factor', type: 'number', step: 'any', min: 0 }), '1 đơn vị nhập kho bằng bao nhiêu đơn vị sử dụng. Bỏ trống nếu không quy đổi.', 'VD: 1 m = 100 cm → nhập 100'),
-      fieldH('Tồn kho tối thiểu', h('input', { name: 'min_stock', type: 'number', min: 0 }), 'Tồn xuống dưới mức này thì phần mềm cảnh báo cần mua thêm. Tính theo đơn vị nhập kho.', 'VD: 20000'),
-      state.me.sensitive ? fieldH('Giá vốn (đồng / 1 đơn vị nhập)', h('input', { name: 'unit_price', type: 'number', min: 0 }), 'Giá mua bình quân của 1 đơn vị nhập kho, dùng để tính giá thành. Chỉ kế toán, quản lý thấy.', 'VD: 350') : null,
-      submitBtn(isBtp ? 'Thêm bán thành phẩm' : 'Thêm nguyên vật liệu'));
+  const W = isBtp ? 'bán thành phẩm' : 'nguyên vật liệu', canEdit = canDo('manage_catalog');
+  // Cùng một bộ ô cho "Thêm" và "Sửa"; m = vật tư đang sửa (khi sửa: mã khóa nếu đã dùng, đơn vị khóa nếu đã có phiếu kho)
+  const matFields = (m) => {
+    const val = (k) => (m && m[k] != null ? m[k] : '');
+    const inp = (attrs, k) => { const i = h('input', { ...attrs, name: k, value: val(k) }); return i; };
+    const sel = (k, opts) => select(k, opts, m ? m[k] : null);
+    const codeI = inp({ required: true }, 'code'); if (m && m.used) { codeI.readOnly = true; codeI.title = 'Đã dùng trên chứng từ, không đổi mã'; }
+    return [
+      fieldH(`Mã ${W} *`, codeI, m && m.used ? 'Mã đã dùng trên chứng từ nên không đổi được (chứng từ cũ sẽ sai). Có thể sửa tên và các ô khác.' : 'Viết liền, chỉ gồm chữ, số, dấu - _ . (không dấu tiếng Việt). Không trùng mã đã có.', isBtp ? 'VD: BTP-THEO-RS6' : 'VD: LUOI-06'),
+      fieldH(`Tên ${W} *`, inp({ required: true }, 'name'), isBtp ? 'Tên hàng làm dở, ghi rõ đã qua công đoạn nào.' : 'Tên đầy đủ, ghi rõ quy cách (cỡ, độ dày, màu…).', isBtp ? 'VD: Thẻo RS #6 đã buộc lưỡi, chưa hoàn thiện' : 'VD: Lưỡi câu #6 thép carbon'),
+      fieldH('Đơn vị tính khi nhập kho *', inp({ required: true }, 'unit'), m ? 'Chỉ đổi được khi chưa có phiếu nhập/xuất kho nào.' : 'Đơn vị ghi trên phiếu nhập và dùng để theo dõi tồn kho.', isBtp ? 'VD: bộ, cái' : 'VD: cái, cuộn, m, kg'),
+      isBtp ? null : fieldH('Nhóm vật tư', sel('category', [['chinh', 'NVL chính (lưỡi, cước…)'], ['phu', 'Vật tư phụ tiêu hao (keo, dây dù…)'], ['bao_bi', 'Bao bì (hộp, tem, mã vạch…)']]), 'NVL chính tạo nên sản phẩm; vật tư phụ dùng ít, khó đo theo từng bộ; bao bì dùng khi đóng gói.'),
+      isBtp ? null : fieldH('Cách tính tiêu hao', sel('consume_method', [['dinh_muc', 'Theo định mức từng bộ'], ['chu_ky', 'Theo chu kỳ sử dụng'], ['dong_goi', 'Theo số hộp khi đóng gói']]), 'Định mức từng bộ: lưỡi, cước. Chu kỳ: keo, dây dù (cấp một lần dùng nhiều ngày). Số hộp: hộp, tem.'),
+      fieldH('Đơn vị khi sử dụng', inp({}, 'use_unit'), 'Chỉ nhập khi sản xuất dùng đơn vị khác đơn vị nhập kho. Bỏ trống nếu giống nhau.', 'VD: nhập theo m, dùng theo cm'),
+      fieldH('Hệ số quy đổi', inp({ type: 'number', step: 'any', min: 0 }, 'conv_factor'), '1 đơn vị nhập kho bằng bao nhiêu đơn vị sử dụng. Bỏ trống nếu không quy đổi.', 'VD: 1 m = 100 cm → nhập 100'),
+      fieldH('Tồn kho tối thiểu', inp({ type: 'number', min: 0 }, 'min_stock'), 'Tồn xuống dưới mức này thì phần mềm cảnh báo cần mua thêm. Tính theo đơn vị nhập kho.', 'VD: 20000'),
+      state.me.sensitive ? fieldH('Giá vốn (đồng / 1 đơn vị nhập)', inp({ type: 'number', min: 0 }, 'unit_price'), 'Giá mua bình quân của 1 đơn vị nhập kho, dùng để tính giá thành. Chỉ kế toán, quản lý thấy.', 'VD: 350') : null];
+  };
+  const add = canEdit ? (() => {
+    const f = h('form', { class: 'form-grid' }, ...matFields(null), submitBtn(isBtp ? 'Thêm bán thành phẩm' : 'Thêm nguyên vật liệu'));
     f.addEventListener('submit', async (e) => { e.preventDefault(); const b = formObj(f); if (isBtp) { b.category = 'ban_thanh_pham'; b.consume_method = 'dinh_muc'; }
       try { await api('/api/catalog/materials', { method: 'POST', body: b }); toast('Đã thêm'); render(); } catch (err) { toast(err.message, true); } });
     return f;
   })() : null;
+  const editPanel = (m) => () => openPanel(`Sửa ${W} · ${m.code}`, (body, close) => {
+    const f = h('form', { class: 'form-grid' }, ...matFields(m), submitBtn('Lưu thay đổi'));
+    f.addEventListener('submit', async (e) => { e.preventDefault(); const b = formObj(f); if (m.used) delete b.code;
+      try { await api(`/api/catalog03/items/${m.id}`, { method: 'PATCH', body: b }); toast('Đã lưu, có ghi nhật ký thay đổi'); close(); render(); } catch (err) { toast(err.message, true); } });
+    put(body, m.used ? h('p', { class: 'muted small' }, `Đã dùng trên: ${m.usage.join(', ')}.`) : h('p', { class: 'muted small' }, 'Chưa phát sinh chứng từ nào — sửa được tất cả các ô.'), f);
+  });
+  const remove = (m) => async () => {
+    const reason = prompt(`Xóa hẳn ${m.code} · ${m.name}?\nChỉ dùng khi tạo nhầm (chưa có chứng từ nào). Nội dung đã xóa vẫn lưu trong nhật ký.\n\nGhi lý do xóa:`);
+    if (!reason) return;
+    try { await api(`/api/catalog03/items/${m.id}`, { method: 'DELETE', body: { reason } }); toast(`Đã xóa ${m.code}`); render(); } catch (err) { toast(err.message, true); }
+  };
+  const setActive = (m, active) => async () => {
+    const reason = active ? '' : prompt(`Ngừng sử dụng ${m.code}? Vật tư đã có chứng từ nên không xóa hẳn được; sau khi ngừng sẽ không chọn được ở phiếu mới (dùng lại được bất cứ lúc nào).\n\nGhi lý do:`);
+    if (!active && !reason) return;
+    try { await api(`/api/catalog03/items/${m.id}`, { method: 'PATCH', body: { active, reason } }); toast(active ? `Đã dùng lại ${m.code}` : `Đã ngừng sử dụng ${m.code}`); render(); } catch (err) { toast(err.message, true); }
+  };
+  const actions = (m) => !canEdit ? '' : !m.active ? h('div', { class: 'actions' }, btn('Dùng lại', setActive(m, true)))
+    : h('div', { class: 'actions', style: 'flex-wrap:nowrap;white-space:nowrap' }, btn('Sửa', editPanel(m)), m.used ? btn('Ngừng dùng', setActive(m, false)) : h('button', { class: 'btn danger', type: 'button', onclick: remove(m), title: 'Chưa có chứng từ nào — xóa được' }, 'Xóa'));
   const convCard = !isBtp ? (() => {
     const goods = fin.filter(k => k.kind === 'hang_hoa');
     const whOpts = whs.map(w => [w.id, `${w.code} · ${w.name}`]);
@@ -52,7 +77,7 @@ async function pageMatList(root, type) {
       fieldH('Mặt hàng kinh doanh cần chuyển *', select('sku_id', goods.map(k => [k.id, `${k.code} · ${k.name}`])), 'Hàng mua về để bán, nay đem dùng làm nguyên vật liệu sản xuất.'),
       fieldH('Kho đang chứa hàng (kho xuất)', select('from_warehouse_id', whOpts, k03 && k03.id), 'Kho hiện có hàng kinh doanh này, thường là kho hàng kinh doanh.'),
       fieldH('Số lượng hàng chuyển *', h('input', { name: 'qty', type: 'number', min: 0, step: 'any', required: true }), 'Tính theo đơn vị của mặt hàng kinh doanh. Không được vượt tồn khả dụng.', 'VD: 100'),
-      fieldH('Chuyển thành nguyên vật liệu *', select('material_id', rows.map(m => [m.id, `${m.code} · ${m.name}`])), 'Mã nguyên vật liệu sẽ nhận hàng. Chưa có mã thì thêm ở bảng trên trước.'),
+      fieldH('Chuyển thành nguyên vật liệu *', select('material_id', rows.filter(m => m.active).map(m => [m.id, `${m.code} · ${m.name}`])), 'Mã nguyên vật liệu sẽ nhận hàng. Chưa có mã thì thêm ở bảng trên trước.'),
       fieldH('Hệ số quy đổi', h('input', { name: 'factor', type: 'number', step: 'any', min: 0, value: 1 }), '1 đơn vị hàng kinh doanh = bao nhiêu đơn vị nguyên vật liệu. Cùng đơn vị thì để 1.', 'VD: 1 hộp = 10 cái → nhập 10'),
       fieldH('Kho nhận nguyên vật liệu', select('to_warehouse_id', whOpts, k01 && k01.id), 'Kho vật tư nhận hàng; thủ kho của kho này phải ký nhận.'),
       fieldH('Nguồn gốc hàng', h('input', { name: 'origin' }), 'Hóa đơn mua, lô hàng, nhà cung cấp… Bỏ trống thì ghi theo tồn kho hiện có.', 'VD: Hóa đơn 0001234, lô tháng 11'),
@@ -69,9 +94,9 @@ async function pageMatList(root, type) {
   })() : null;
   put(root,
     card(isBtp ? 'Danh mục bán thành phẩm' : 'Danh mục nguyên vật liệu', isBtp ? 'Hàng làm dở có mã riêng; dùng được trong định mức của thành phẩm' : 'Đơn vị nhập, đơn vị sử dụng, hệ số quy đổi, cách tính tiêu hao, giá vốn', add,
-      pad(h('div', { class: 'scroll' }, h('table', { class: 'mini cards' }, h('thead', {}, h('tr', {}, ['Mã', 'Tên', isBtp ? 'Nhóm' : 'Loại', 'ĐV nhập', 'ĐV dùng', 'Hệ số', isBtp ? '' : 'Tiêu hao', 'Tồn tối thiểu', state.me.sensitive ? 'Giá vốn' : '', 'Mã MISA'].map(x => h('th', { scope: 'col' }, x)))),
-        h('tbody', {}, rows.map(m => h('tr', {}, h('td', {}, m.code), h('td', {}, m.name), h('td', {}, isBtp ? (m.group_name || '') : CAT[m.category]), h('td', {}, m.unit), h('td', {}, m.use_unit || '—'), h('td', { class: 'num' }, m.conv_factor ? nf(m.conv_factor) : '—'),
-          h('td', {}, isBtp ? '' : MET[m.consume_method]), h('td', { class: 'num' }, nf(m.min_stock)), h('td', { class: 'num' }, state.me.sensitive && m.unit_price != null ? money(m.unit_price) : ''), h('td', {}, m.misa_code || h('span', { class: 'muted' }, 'chưa ánh xạ'))))))))),
+      pad(h('div', { class: 'scroll' }, h('table', { class: 'mini cards' }, h('thead', {}, h('tr', {}, ['Mã', 'Tên', isBtp ? 'Nhóm' : 'Loại', 'ĐV nhập', 'ĐV dùng', 'Hệ số', isBtp ? '' : 'Tiêu hao', 'Tồn tối thiểu', state.me.sensitive ? 'Giá vốn' : '', 'Mã MISA', canEdit ? 'Thao tác' : ''].map(x => h('th', { scope: 'col' }, x)))),
+        h('tbody', {}, rows.map(m => h('tr', { class: m.active ? '' : 'muted' }, h('td', {}, m.code), h('td', {}, m.name, m.active ? null : h('span', { class: 'pill off', style: 'margin-left:6px' }, 'Ngừng dùng')), h('td', {}, isBtp ? (m.group_name || '') : CAT[m.category]), h('td', {}, m.unit), h('td', {}, m.use_unit || '—'), h('td', { class: 'num' }, m.conv_factor ? nf(m.conv_factor) : '—'),
+          h('td', {}, isBtp ? '' : MET[m.consume_method]), h('td', { class: 'num' }, nf(m.min_stock)), h('td', { class: 'num' }, state.me.sensitive && m.unit_price != null ? money(m.unit_price) : ''), h('td', {}, m.misa_code || h('span', { class: 'muted' }, 'chưa ánh xạ')), h('td', {}, actions(m))))))))),
     convCard);
 }
 const pageNvl = (root) => pageMatList(root, 'nvl');
