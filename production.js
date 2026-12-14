@@ -168,23 +168,48 @@ async function pageOrders(root) {
 // 4 mục đích sản xuất: nhãn ngắn có màu riêng, chữ đầy đủ khi rê chuột
 const PURPOSE_SHORT = { kinh_doanh: 'Bán & lưu kho', don_hang: 'Đơn sỉ / HĐ công ty', oem: 'Gia công OEM', thu_nghiem: 'Mẫu / R&D' };
 const purposePill = (p, full) => p ? h('span', { class: 'pill pur-' + p, title: full || '' }, PURPOSE_SHORT[p] || p) : h('span', { class: 'muted' }, '—');
-// Thương hiệu: chọn trong danh sách (mặc định theo SKU) hoặc bấm "+ Thương hiệu mới" để tạo ngay
+// Thương hiệu: chọn trong danh sách (mặc định theo SKU); "Thêm / sửa thương hiệu" mở khung quản lý ngay trong form
+// (thêm mới, sửa tên, ngừng dùng / dùng lại) — không mở cửa sổ khác nên không mất dữ liệu đang nhập.
+function refreshBrandSelects(m) {
+  document.querySelectorAll('select[name=brand_id]').forEach(x => {
+    const keep = x.value;
+    x.replaceChildren(h('option', { value: '' }, '— Chọn thương hiệu —'), ...m.brands.map(b => h('option', { value: b.id }, b.name)));
+    x.value = m.brands.some(b => String(b.id) === keep) ? keep : '';
+  });
+}
 function brandPicker(m, init) {
   const sel = h('select', { name: 'brand_id', required: true });
-  const fill = (want) => { const v = want ?? sel.value; sel.replaceChildren(h('option', { value: '' }, '— Chọn thương hiệu —'), ...m.brands.map(b => h('option', { value: b.id, selected: String(b.id) === String(v) }, b.name))); };
-  const add = h('button', { class: 'btn link', type: 'button', style: 'height:auto;padding:0;margin-top:4px;align-self:flex-start' }, '+ Thương hiệu mới');
-  add.addEventListener('click', async () => {
-    const name = prompt('Tên thương hiệu mới (VD: KF Pro, Câu Đài Việt):'); if (!name || !name.trim()) return;
-    try {
-      const r = await api('/api/production/brands', { method: 'POST', key: newKey(), body: { name } });
-      m.brands.push({ id: r.id, code: r.code, name: r.name }); m.brands.sort((a, b) => a.name.localeCompare(b.name, 'vi'));
-      document.querySelectorAll('select[name=brand_id]').forEach(x => { const keep = x.value; x.append(h('option', { value: r.id }, r.name)); x.value = keep; });
-      sel.value = r.id; toast(`Đã tạo thương hiệu ${r.name} (mã ${r.code})`);
-    } catch (e) { toast(e.message, true); }
-  });
-  fill(init);
-  const box = h('label', { class: 'brand-field' }, 'Thương hiệu *', sel, add);
-  return { box, sel, add, setFromSku: (skuId) => { const k = m.skus.find(x => String(x.id) === String(skuId)); if (k && k.brand_id) sel.value = k.brand_id; } };
+  sel.replaceChildren(h('option', { value: '' }, '— Chọn thương hiệu —'), ...m.brands.map(b => h('option', { value: b.id, selected: String(b.id) === String(init) }, b.name)));
+  const add = h('button', { class: 'btn link', type: 'button', style: 'height:auto;padding:0;margin-top:4px;align-self:flex-start', 'aria-expanded': 'false' }, 'Thêm / sửa thương hiệu');
+  const mgr = h('div', { class: 'brand-manager', hidden: true, style: 'grid-column:1/-1' });
+  const reloadActive = (rows) => { m.brands = rows.filter(r => r.active).map(r => ({ id: r.id, code: r.code, name: r.name })); refreshBrandSelects(m); };
+  const draw = async () => {
+    const d = await api('/api/production/brands');
+    reloadActive(d.rows);
+    const newName = h('input', { placeholder: 'Tên thương hiệu mới, VD: Câu Đài Việt', 'aria-label': 'Tên thương hiệu mới' });
+    const doAdd = async () => {
+      if (!newName.value.trim()) return toast('Nhập tên thương hiệu.', true);
+      try { const r = await api('/api/production/brands', { method: 'POST', key: newKey(), body: { name: newName.value } });
+        toast(`Đã thêm thương hiệu ${r.name} (mã ${r.code})`); await draw(); sel.value = r.id; } catch (e) { toast(e.message, true); }
+    };
+    newName.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doAdd(); } });
+    const save = async (r, body, msg) => { try { await api('/api/production/brands/' + r.id, { method: 'POST', key: newKey(), body }); toast(msg); await draw(); } catch (e) { toast(e.message, true); } };
+    put(mgr, h('div', { class: 'bm-head' }, h('b', {}, 'Thêm / sửa thương hiệu'), h('span', { class: 'muted small' }, 'Sửa tên áp dụng cho mọi kế hoạch, lệnh đã dùng thương hiệu đó. Không xóa — chỉ ngừng dùng. Mã giữ nguyên.'),
+        h('button', { class: 'btn', type: 'button', onclick: () => toggle(false) }, 'Đóng')),
+      d.can_edit ? h('div', { class: 'bm-add' }, newName, h('button', { class: 'btn create', type: 'button', onclick: doAdd }, 'Thêm thương hiệu')) : h('p', { class: 'muted small' }, 'Bạn chỉ được xem; người lập kế hoạch / lệnh mới được thêm, sửa.'),
+      h('table', { class: 'mini' }, h('thead', {}, h('tr', {}, ['Mã', 'Tên thương hiệu', 'Đang dùng', 'Trạng thái', ''].map(x => h('th', { scope: 'col' }, x)))),
+        h('tbody', {}, d.rows.map(r => { const nm = h('input', { value: r.name, disabled: !d.can_edit, 'aria-label': 'Tên thương hiệu ' + r.code });
+          nm.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(r, { name: nm.value }, 'Đã sửa tên thương hiệu'); } });
+          return h('tr', { class: r.active ? '' : 'muted' }, h('td', {}, r.code), h('td', {}, nm), h('td', { class: 'small' }, `${r.sku_count} sản phẩm · ${r.order_count} lệnh`),
+            h('td', {}, h('span', { class: 'pill ' + (r.active ? 'ok' : 'off') }, r.active ? 'Đang dùng' : 'Ngừng dùng')),
+            h('td', {}, d.can_edit ? h('div', { style: 'display:flex;gap:4px' }, h('button', { class: 'btn', type: 'button', onclick: () => save(r, { name: nm.value }, 'Đã sửa tên thương hiệu') }, 'Lưu tên'),
+              h('button', { class: 'btn', type: 'button', onclick: () => save(r, { active: !r.active }, r.active ? 'Đã ngừng dùng thương hiệu' : 'Đã dùng lại thương hiệu') }, r.active ? 'Ngừng dùng' : 'Dùng lại')) : ''));
+        }))));
+  };
+  const toggle = (open) => { mgr.hidden = !open; add.setAttribute('aria-expanded', open ? 'true' : 'false'); if (open) draw().catch(e => toast(e.message, true)); };
+  add.addEventListener('click', () => toggle(mgr.hidden));
+  const box = h('div', { class: 'brand-field' }, h('label', {}, 'Thương hiệu *', sel), add);
+  return { box, boxes: [box, mgr], sel, add, setFromSku: (skuId) => { const k = m.skus.find(x => String(x.id) === String(skuId)); if (k && k.brand_id && m.brands.some(b => b.id === k.brand_id)) sel.value = k.brand_id; } };
 }
 // Ô nhập theo mục đích sản xuất (dùng chung cho kế hoạch và lệnh): ẩn/hiện và bắt buộc đúng quy tắc
 function purposeFields(m, sel, init = {}) {
@@ -252,7 +277,7 @@ async function createOrderPanel(prefill = {}) {
       const o = originSel.value, l = links.lines.find(x => String(x.id) === lineSel.value);
       planBox.hidden = o !== 'ke_hoach'; reasonBox.hidden = o !== 'ngoai_ke_hoach'; reason.required = o === 'ngoai_ke_hoach'; lineSel.required = o === 'ke_hoach';
       const lock = o === 'ke_hoach' && !!l;
-      [grpSel, skuSel, purSel, pf.partner, pf.contract, pf.note, bp.sel].forEach(x => { x.disabled = lock; }); bp.add.hidden = lock;
+      [grpSel, skuSel, purSel, pf.partner, pf.contract, pf.note, bp.sel].forEach(x => { x.disabled = lock; }); bp.add.hidden = lock; if (lock) bp.boxes[1].hidden = true;
       qty.removeAttribute('max');
       if (lock) {
         if (l.team_id) grpSel.value = l.team_id; fillSku(l.sku_id);
@@ -272,7 +297,7 @@ async function createOrderPanel(prefill = {}) {
       fieldH('Nguồn gốc lệnh sản xuất *', originSel, 'Theo kế hoạch đã duyệt, hoặc phát sinh ngoài kế hoạch (cần lý do và Giám đốc duyệt)'),
       planBox, reasonBox, planInfo,
       field('Nhóm sản xuất', grpSel),
-      field('SKU (thuộc nhóm, có BOM đã duyệt)', skuSel), bp.box,
+      field('SKU (thuộc nhóm, có BOM đã duyệt)', skuSel), ...bp.boxes,
       SINGLE() ? h('input', { type: 'hidden', name: 'workshop_id', value: ws[0] ? ws[0].id : '' }) : field('Xưởng / địa điểm', select('workshop_id', ws.map(w => [w.id, `${w.code} · ${w.name}`]))),
       field('Số lượng kế hoạch', qty), qtyWarn,
       field('Ngày bắt đầu', start),
@@ -454,7 +479,7 @@ async function pagePlans(root) {
     demand.addEventListener('input', preview); due.addEventListener('change', preview);
     const row = h('div', { class: 'plan-line' },
       h('div', { class: 'plan-sec in' }, h('div', { class: 'sec-title' }, 'Nhân viên nhập'),
-        h('div', { class: 'form-grid' }, field('Nhóm sản xuất', grp), field('Sản phẩm / SKU', sku), bp.box, h('label', { class: 'purpose-field' }, 'Mục đích sản xuất', purpose), ...pf.boxes, demandWrap,
+        h('div', { class: 'form-grid' }, field('Nhóm sản xuất', grp), field('Sản phẩm / SKU', sku), ...bp.boxes, h('label', { class: 'purpose-field' }, 'Mục đích sản xuất', purpose), ...pf.boxes, demandWrap,
           SINGLE() ? h('input', { type: 'hidden', name: 'workshop_id', value: ws[0] ? ws[0].id : '' }) : field('Địa điểm', select('workshop_id', ws.map(w => [w.id, w.code]))),
           field('Ngày bắt đầu', h('input', { name: 'start_date', type: 'date' })), field('Hạn hoàn thành', due), field('Người quản lý', mgr), field('Ghi chú', h('input', { name: 'note' }))), out.hint),
       h('div', { class: 'plan-sec auto' }, h('div', { class: 'sec-title' }, 'Phần mềm tự tính từ kho và lệnh sản xuất ', h('button', { class: 'btn link', type: 'button', style: 'height:auto;padding:0;margin-left:8px', onclick: () => last && planDetailPanel(sku.selectedOptions[0]?.textContent || '', last) }, 'Xem chi tiết')),

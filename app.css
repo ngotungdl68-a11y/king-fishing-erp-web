@@ -286,3 +286,9 @@ label.fh .fhint { color: var(--muted, #6b7280); font-size: 12.5px; line-height: 
 .pill.pur-thu_nghiem { background: #FFF7D6; color: #8A6100; }
 .oem-note { background: #FFF4E5; border: 1px solid #F3B36B; border-left: 4px solid #E07B00; color: #8A4200; padding: 8px 10px; border-radius: 6px; font-weight: 600; }
 .brand-field { display: flex; flex-direction: column; }
+.brand-manager { border: 1px solid var(--line, #dde1e6); border-radius: 8px; padding: 10px 12px; background: var(--bg-soft, #f6f7f9); }
+.brand-manager .bm-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.brand-manager .bm-head .muted { flex: 1; }
+.brand-manager .bm-add { display: flex; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.brand-manager .bm-add input { flex: 1; min-width: 220px; }
+.brand-manager td input { min-width: 180px; }
