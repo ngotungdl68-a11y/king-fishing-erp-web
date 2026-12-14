@@ -168,48 +168,50 @@ async function pageOrders(root) {
 // 4 mục đích sản xuất: nhãn ngắn có màu riêng, chữ đầy đủ khi rê chuột
 const PURPOSE_SHORT = { kinh_doanh: 'Bán & lưu kho', don_hang: 'Đơn sỉ / HĐ công ty', oem: 'Gia công OEM', thu_nghiem: 'Mẫu / R&D' };
 const purposePill = (p, full) => p ? h('span', { class: 'pill pur-' + p, title: full || '' }, PURPOSE_SHORT[p] || p) : h('span', { class: 'muted' }, '—');
-// Thương hiệu: chọn trong danh sách (mặc định theo SKU); "Thêm / sửa thương hiệu" mở khung quản lý ngay trong form
-// (thêm mới, sửa tên, ngừng dùng / dùng lại) — không mở cửa sổ khác nên không mất dữ liệu đang nhập.
-function refreshBrandSelects(m) {
-  document.querySelectorAll('select[name=brand_id]').forEach(x => {
-    const keep = x.value;
-    x.replaceChildren(h('option', { value: '' }, '— Chọn thương hiệu —'), ...m.brands.map(b => h('option', { value: b.id }, b.name)));
-    x.value = m.brands.some(b => String(b.id) === keep) ? keep : '';
-  });
-}
-function brandPicker(m, init) {
+// V2.11 — Chọn thương hiệu từ Danh mục thương hiệu tập trung, lọc thông minh:
+// hàng công ty → ưu tiên thương hiệu công ty; OEM → chỉ thương hiệu khách được phép; chọn thương hiệu → lọc SKU; chọn SKU có thương hiệu → tự hiện thương hiệu.
+// "+ Thêm thương hiệu mới" mở form ngay trong màn hình (không mất dữ liệu đang nhập); sửa / duyệt ở 09 → Danh mục thương hiệu.
+const skuFitsBrand = (k, brandId) => !brandId || !k.brand_id || String(k.brand_id) === String(brandId);
+function brandPicker(m, opts = {}) {
+  const { init, getPurpose = () => '', getCustomer = () => '', onChange } = opts;
   const sel = h('select', { name: 'brand_id', required: true });
-  sel.replaceChildren(h('option', { value: '' }, '— Chọn thương hiệu —'), ...m.brands.map(b => h('option', { value: b.id, selected: String(b.id) === String(init) }, b.name)));
-  const add = h('button', { class: 'btn link', type: 'button', style: 'height:auto;padding:0;margin-top:4px;align-self:flex-start', 'aria-expanded': 'false' }, 'Thêm / sửa thương hiệu');
-  const mgr = h('div', { class: 'brand-manager', hidden: true, style: 'grid-column:1/-1' });
-  const reloadActive = (rows) => { m.brands = rows.filter(r => r.active).map(r => ({ id: r.id, code: r.code, name: r.name })); refreshBrandSelects(m); };
-  const draw = async () => {
-    const d = await api('/api/production/brands');
-    reloadActive(d.rows);
-    const newName = h('input', { placeholder: 'Tên thương hiệu mới, VD: Câu Đài Việt', 'aria-label': 'Tên thương hiệu mới' });
-    const doAdd = async () => {
-      if (!newName.value.trim()) return toast('Nhập tên thương hiệu.', true);
-      try { const r = await api('/api/production/brands', { method: 'POST', key: newKey(), body: { name: newName.value } });
-        toast(`Đã thêm thương hiệu ${r.name} (mã ${r.code})`); await draw(); sel.value = r.id; } catch (e) { toast(e.message, true); }
-    };
-    newName.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doAdd(); } });
-    const save = async (r, body, msg) => { try { await api('/api/production/brands/' + r.id, { method: 'POST', key: newKey(), body }); toast(msg); await draw(); } catch (e) { toast(e.message, true); } };
-    put(mgr, h('div', { class: 'bm-head' }, h('b', {}, 'Thêm / sửa thương hiệu'), h('span', { class: 'muted small' }, 'Sửa tên áp dụng cho mọi kế hoạch, lệnh đã dùng thương hiệu đó. Không xóa — chỉ ngừng dùng. Mã giữ nguyên.'),
-        h('button', { class: 'btn', type: 'button', onclick: () => toggle(false) }, 'Đóng')),
-      d.can_edit ? h('div', { class: 'bm-add' }, newName, h('button', { class: 'btn create', type: 'button', onclick: doAdd }, 'Thêm thương hiệu')) : h('p', { class: 'muted small' }, 'Bạn chỉ được xem; người lập kế hoạch / lệnh mới được thêm, sửa.'),
-      h('table', { class: 'mini' }, h('thead', {}, h('tr', {}, ['Mã', 'Tên thương hiệu', 'Đang dùng', 'Trạng thái', ''].map(x => h('th', { scope: 'col' }, x)))),
-        h('tbody', {}, d.rows.map(r => { const nm = h('input', { value: r.name, disabled: !d.can_edit, 'aria-label': 'Tên thương hiệu ' + r.code });
-          nm.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(r, { name: nm.value }, 'Đã sửa tên thương hiệu'); } });
-          return h('tr', { class: r.active ? '' : 'muted' }, h('td', {}, r.code), h('td', {}, nm), h('td', { class: 'small' }, `${r.sku_count} sản phẩm · ${r.order_count} lệnh`),
-            h('td', {}, h('span', { class: 'pill ' + (r.active ? 'ok' : 'off') }, r.active ? 'Đang dùng' : 'Ngừng dùng')),
-            h('td', {}, d.can_edit ? h('div', { style: 'display:flex;gap:4px' }, h('button', { class: 'btn', type: 'button', onclick: () => save(r, { name: nm.value }, 'Đã sửa tên thương hiệu') }, 'Lưu tên'),
-              h('button', { class: 'btn', type: 'button', onclick: () => save(r, { active: !r.active }, r.active ? 'Đã ngừng dùng thương hiệu' : 'Đã dùng lại thương hiệu') }, r.active ? 'Ngừng dùng' : 'Dùng lại')) : ''));
-        }))));
+  const hint = h('small', { class: 'fhint' });
+  const fill = (want) => {
+    const v = String(want ?? sel.value ?? ''), p = getPurpose(), c = String(getCustomer() || '');
+    const lab = (b) => `${b.name}${b.short_name && b.short_name !== b.name ? ' · ' + b.short_name : ''}${b.approval_status === 'cho_duyet' ? ' (chờ duyệt)' : ''}`;
+    const opt = (b) => h('option', { value: b.id, selected: String(b.id) === v }, lab(b));
+    let groups;
+    if (p === 'oem') {
+      const ok = c ? m.brands.filter(b => b.customers.map(String).includes(c)) : [];
+      groups = [[c ? 'Được phép sản xuất cho khách này' : 'Chọn khách hàng trước', ok]];
+      hint.textContent = c ? (ok.length ? 'Chỉ hiện thương hiệu khách được quyền sử dụng (còn hiệu lực).' : 'Khách chưa có thương hiệu được phép — bấm "+ Thêm thương hiệu mới" hoặc cấp quyền ở 09 → Danh mục thương hiệu.') : 'Gia công OEM: chọn khách hàng để hiện thương hiệu được phép.';
+    } else {
+      groups = [['Thương hiệu công ty', m.brands.filter(b => b.kind === 'noi_bo')], ['Thương hiệu khác', m.brands.filter(b => b.kind !== 'noi_bo')]];
+      hint.textContent = 'Ưu tiên thương hiệu công ty được phép sử dụng.';
+    }
+    sel.replaceChildren(h('option', { value: '' }, '— Chọn thương hiệu —'), ...groups.filter(([, l]) => l.length).map(([g, l]) => h('optgroup', { label: g }, ...l.map(opt))));
+    if (v && ![...sel.options].some(o => o.value === v)) { const b = m.brands.find(x => String(x.id) === v); if (b) sel.append(h('option', { value: b.id, selected: true }, lab(b) + ' — ngoài phạm vi gợi ý')); }
   };
-  const toggle = (open) => { mgr.hidden = !open; add.setAttribute('aria-expanded', open ? 'true' : 'false'); if (open) draw().catch(e => toast(e.message, true)); };
-  add.addEventListener('click', () => toggle(mgr.hidden));
-  const box = h('div', { class: 'brand-field' }, h('label', {}, 'Thương hiệu *', sel), add);
-  return { box, boxes: [box, mgr], sel, add, setFromSku: (skuId) => { const k = m.skus.find(x => String(x.id) === String(skuId)); if (k && k.brand_id && m.brands.some(b => b.id === k.brand_id)) sel.value = k.brand_id; } };
+  sel.addEventListener('change', () => onChange && onChange(sel.value));
+  const add = (m.brand_perms || {}).propose ? h('button', { class: 'btn link', type: 'button', style: 'height:auto;padding:0;margin-top:4px;align-self:flex-start', 'aria-expanded': 'false' }, '+ Thêm thương hiệu mới') : null;
+  const mgr = h('div', { class: 'brand-manager', hidden: true, style: 'grid-column:1/-1' });
+  if (add) add.addEventListener('click', () => {
+    const open = mgr.hidden; mgr.hidden = !open; add.setAttribute('aria-expanded', open ? 'true' : 'false'); if (!open) return;
+    const p = getPurpose(), c = getCustomer();
+    put(mgr, brandNewForm({ kind: p === 'oem' ? 'oem' : 'noi_bo', owner_customer_id: p === 'oem' ? c : null, onCancel: () => { mgr.hidden = true; },
+      onCreated: (r) => {
+        const b = { id: r.id, uid: r.uid, code: r.code, name: r.name, short_name: null, kind: p === 'oem' ? 'oem' : 'noi_bo', approval_status: 'cho_duyet', customers: p === 'oem' && c ? [Number(c)] : [] };
+        m.brands.push(b); m.brands.sort((x, y) => x.name.localeCompare(y.name, 'vi'));
+        document.querySelectorAll('select[name=brand_id]').forEach(x => x.dispatchEvent(new CustomEvent('brands-changed')));
+        fill(r.id); mgr.hidden = true; onChange && onChange(sel.value);
+      } }));
+  });
+  sel.addEventListener('brands-changed', () => fill());
+  fill(init);
+  const box = h('div', { class: 'brand-field' }, h('label', {}, 'Thương hiệu *', sel), hint, add,
+    h('a', { href: '#/dt-thuong-hieu', target: '_blank', rel: 'noopener', class: 'small' }, 'Danh mục thương hiệu (sửa, duyệt) ↗'));
+  return { box, boxes: [box, mgr], sel, add: add || h('span'), refresh: () => fill(), set: (id) => fill(id),
+    setFromSku: (skuId) => { const k = m.skus.find(x => String(x.id) === String(skuId)); if (k && k.brand_id && m.brands.some(b => b.id === k.brand_id)) { fill(k.brand_id); sel.value = k.brand_id; } } };
 }
 // Ô nhập theo mục đích sản xuất (dùng chung cho kế hoạch và lệnh): ẩn/hiện và bắt buộc đúng quy tắc
 function purposeFields(m, sel, init = {}) {
@@ -264,11 +266,13 @@ async function createOrderPanel(prefill = {}) {
     // 2. Thông tin lệnh
     const grpSel = select('team_id', groupOpts(m, t => !t.parent_id), state.me.teamId || (groupsOnly(m)[0] || {}).id);
     const skuSel = h('select', { name: 'sku_id', required: true });
-    const fillSku = (want) => { const g = m.teams.find(t => String(t.id) === grpSel.value); skuSel.replaceChildren(...m.skus.filter(k => k.bom_id && (!g || k.product_group === g.product_group || String(k.id) === String(want))).map(k => h('option', { value: k.id, selected: String(k.id) === String(want ?? prefill.sku_id) }, `${k.code} · ${k.name}`))); };
+    const fillSku = (want, byBrand) => { const g = m.teams.find(t => String(t.id) === grpSel.value); skuSel.replaceChildren(...m.skus.filter(k => k.bom_id && (!g || k.product_group === g.product_group || String(k.id) === String(want)) && (!byBrand || skuFitsBrand(k, bp.sel.value))).map(k => h('option', { value: k.id, selected: String(k.id) === String(want ?? prefill.sku_id) }, `${k.code} · ${k.name}`))); };
     grpSel.addEventListener('change', () => fillSku());
     const qty = h('input', { name: 'plan_qty', type: 'number', min: 1, required: true, value: prefill.plan_qty || '' });
     const due = h('input', { name: 'due_date', type: 'date', required: true }), start = h('input', { name: 'start_date', type: 'date' });
-    const purSel = select('purpose', Object.entries(m.purposes || {}), 'kinh_doanh', { class: 'purpose-sel' }), pf = purposeFields(m, purSel), bp = brandPicker(m, null);
+    const purSel = select('purpose', Object.entries(m.purposes || {}), 'kinh_doanh', { class: 'purpose-sel' }), pf = purposeFields(m, purSel);
+    const bp = brandPicker(m, { getPurpose: () => purSel.value, getCustomer: () => pf.partner.value, onChange: () => { const cur = skuSel.value; fillSku(cur, true); } });
+    purSel.addEventListener('change', () => bp.refresh()); pf.partner.addEventListener('change', () => bp.refresh());
     skuSel.addEventListener('change', () => bp.setFromSku(skuSel.value));
     const mgrSel = select('manager_id', [['', '— Tôi —']].concat(m.managers.map(u => [u.id, u.full_name])));
     const submit = h('button', { class: 'btn create', type: 'submit' }, 'Lưu lệnh');
@@ -282,7 +286,7 @@ async function createOrderPanel(prefill = {}) {
       if (lock) {
         if (l.team_id) grpSel.value = l.team_id; fillSku(l.sku_id);
         if (!qty.dataset.line || qty.dataset.line !== String(l.id)) { qty.value = l.remaining_qty; qty.dataset.line = l.id; if (l.due_date) due.value = l.due_date; if (l.start_date) start.value = l.start_date; if (l.manager_id) mgrSel.value = l.manager_id; }
-        qty.max = l.remaining_qty; if (l.brand_id) bp.sel.value = l.brand_id; purSel.value = l.purpose; pf.sync(); pf.contract.value = l.contract_code || ''; pf.note.value = l.purpose_note || ''; if (l.customer_id) pf.partner.value = l.customer_id;
+        qty.max = l.remaining_qty; purSel.value = l.purpose; pf.sync(); pf.contract.value = l.contract_code || ''; pf.note.value = l.purpose_note || ''; if (l.customer_id) pf.partner.value = l.customer_id; if (l.brand_id) bp.set(l.brand_id);
         put(planInfo, `Kế hoạch ${l.plan_code} (kỳ ${viPeriod(l.period)}): quyết định ${nf(l.decided_qty)} · đã lên lệnh ${nf(l.ordered_qty)} · còn lại ${nf(l.remaining_qty)} ${l.unit}. Có thể giảm số lượng để chia nhỏ lệnh; không vượt số còn lại. Mục đích sản xuất, số hợp đồng, khách hàng lấy theo kế hoạch.`);
       } else put(planInfo, o === 'ngoai_ke_hoach' ? 'Lệnh ngoài kế hoạch chuyển sang "Chờ duyệt" — Giám đốc duyệt trước khi chạy.' : '');
       submit.textContent = o === 'ke_hoach' ? 'Phát hành lệnh theo kế hoạch' : o === 'ngoai_ke_hoach' ? 'Gửi duyệt lệnh ngoài kế hoạch' : 'Lưu lệnh';
@@ -348,7 +352,7 @@ function orderPanel(id) {
         s && s.status === 'cho_duyet' && s.submitted_by !== state.me.user.id && (canDo('approve') || canDo('check')) ? [
           h('button', { class: 'btn primary', type: 'button', onclick: async (e) => { if (await tx(e.currentTarget, `/api/production/settlements/${s.id}/decide`, { approve: true }, 'Đã duyệt quyết toán')) again(); } }, 'Duyệt quyết toán'),
           h('button', { class: 'btn danger', type: 'button', onclick: async (e) => { const n = prompt('Lý do không duyệt:'); if (!n) return; if (await tx(e.currentTarget, `/api/production/settlements/${s.id}/decide`, { approve: false, note: n }, 'Đã trả lại quyết toán')) again(); } }, 'Không duyệt')] : null),
-      h('div', { class: 'dl' }, [SINGLE() ? null : ['Xưởng', `${o.workshop_code} · ${o.workshop_name || ''}`], ['Nhóm sản xuất', o.team_name || '—'], ['ĐVT', o.unit], ['Quy cách đóng gói', o.pack_name ? `${o.pack_name} (quy đổi ${nf(o.plan_qty)} ${o.unit} = ${nf(Math.ceil(o.plan_qty / o.pack_size))} hộp)` : 'Không đóng hộp'], ['SOP / quy trình', o.sop_version || '—'], ['Máy / thông số', o.machine_params || '—'], ['Thương hiệu', o.brand_name || '—'], ['Mục đích sản xuất', o.purpose_label || '—'], ['Số hợp đồng / Mã đơn hàng', o.contract_code || '—'], ['Khách hàng / Đối tác', o.customer_name || '—'], o.purpose_note ? ['Mục đích thử nghiệm / Người yêu cầu', o.purpose_note] : null,
+      h('div', { class: 'dl' }, [SINGLE() ? null : ['Xưởng', `${o.workshop_code} · ${o.workshop_name || ''}`], ['Nhóm sản xuất', o.team_name || '—'], ['ĐVT', o.unit], ['Quy cách đóng gói', o.pack_name ? `${o.pack_name} (quy đổi ${nf(o.plan_qty)} ${o.unit} = ${nf(Math.ceil(o.plan_qty / o.pack_size))} hộp)` : 'Không đóng hộp'], ['SOP / quy trình', o.sop_version || '—'], ['Máy / thông số', o.machine_params || '—'], ['Thương hiệu', (() => { let sn = null; try { sn = o.brand_snapshot && JSON.parse(o.brand_snapshot); } catch {} return h('span', {}, o.brand_name || '—', sn ? h('span', { class: 'muted small' }, ` · khi phát hành: ${sn.name} (${sn.uid})`) : o.status === 'nhap' || o.status === 'cho_duyet' ? h('span', { class: 'muted small' }, ' · chưa phát hành') : null); })()], ['Mục đích sản xuất', o.purpose_label || '—'], ['Số hợp đồng / Mã đơn hàng', o.contract_code || '—'], ['Khách hàng / Đối tác', o.customer_name || '—'], o.purpose_note ? ['Mục đích thử nghiệm / Người yêu cầu', o.purpose_note] : null,
         ['Bắt đầu', dmy(o.start_date) || '—'], ['Hạn hoàn thành', dmy(o.due_date) || '—'], ['Phụ trách', o.manager_name || '—'], ['Ưu tiên', o.priority_label]].filter(Boolean).map(([a, b]) => h('div', {}, h('span', {}, a), b))),
       h('section', { class: 'card' }, h('div', { class: 'kpis' }, [['Kế hoạch', o.plan_qty], ['Đạt QC', o.qc_pass]].concat(o.pack_size ? [['Chờ đóng hộp', o.waiting_pack], ['Đã đóng hộp', o.packed]] : []).concat([['Đã nhập kho', o.imported], ['Còn thiếu đạt QC', o.missing_qc], ['Còn chờ nhập kho', o.waiting_import], ['Lỗi', o.defect]])
         .map(([l, v]) => h('div', { class: 'kpi' }, h('span', { class: 'muted small' }, l), h('b', {}, nf(v))))), h('div', { style: 'padding:8px 14px' }, progressBar(o), dueCell2(o))),
@@ -431,8 +435,9 @@ async function pagePlans(root) {
     const grp = select('team_id', groups.map(t => [t.id, t.name]), state.me.teamId || (groups[0] || {}).id);
     const sku = h('select', { name: 'sku_id', required: true }), mgr = h('select', { name: 'manager_id' });
     const purpose = select('purpose', Object.entries(PUR), 'kinh_doanh', { class: 'purpose-sel' });
-    const bp = brandPicker(m, null);
     const pf = purposeFields(m, purpose);
+    const bp = brandPicker(m, { getPurpose: () => purpose.value, getCustomer: () => pf.partner.value, onChange: () => fillSku(true) });
+    purpose.addEventListener('change', () => bp.refresh()); pf.partner.addEventListener('change', () => bp.refresh());
     const demand = h('input', { name: 'demand_qty', type: 'number', min: 0 });
     const decided = h('input', { name: 'decided_qty', type: 'number', min: 0 });
     const dnote = h('input', { name: 'decision_note', placeholder: 'Bắt buộc khi khác số đề xuất' });
@@ -444,10 +449,11 @@ async function pagePlans(root) {
     const showNote = () => { const isTrial = purpose.value === 'thu_nghiem'; noteWrap.hidden = isTrial || !last || decided.value === '' || Number(decided.value) === last.proposed; };
     const demandLbl = h('span', {}, 'Số lượng cần đáp ứng');
     const demandWrap = h('label', {}, demandLbl, demand);
-    const fillSku = () => {
-      const g = m.teams.find(t => String(t.id) === grp.value);
-      sku.replaceChildren(...m.skus.filter(k => !g || k.product_group === g.product_group).map(k => h('option', { value: k.id }, `${k.code} · ${k.name}`)));
-      bp.setFromSku(sku.value);
+    const fillSku = (keepBrand) => {
+      const g = m.teams.find(t => String(t.id) === grp.value), cur = sku.value;
+      const list = m.skus.filter(k => (!g || k.product_group === g.product_group) && (!keepBrand || skuFitsBrand(k, bp.sel.value)));
+      sku.replaceChildren(...list.map(k => h('option', { value: k.id, selected: String(k.id) === cur }, `${k.code} · ${k.name}`)));
+      if (!keepBrand || !bp.sel.value) bp.setFromSku(sku.value);
       const ppl = people.filter(u => !g || u.teams.includes(g.id) || u.id === g.leader_id);
       mgr.replaceChildren(...[g && g.leader_id ? [g.leader_id, (g.leader_name || 'Quản lý nhóm') + ' (quản lý nhóm)'] : null].filter(Boolean).concat(ppl.filter(u => !g || u.id !== g.leader_id).map(u => [u.id, u.full_name])).map(([v, l]) => h('option', { value: v }, l)));
       preview();
@@ -475,7 +481,7 @@ async function pagePlans(root) {
         showNote();
       } catch (e) { out.warn.textContent = e.message; }
     }, 250); };
-    grp.addEventListener('change', fillSku); sku.addEventListener('change', () => { bp.setFromSku(sku.value); preview(); }); purpose.addEventListener('change', () => { decidedTouched = false; preview(); });
+    grp.addEventListener('change', () => fillSku(false)); sku.addEventListener('change', () => { bp.setFromSku(sku.value); preview(); }); purpose.addEventListener('change', () => { decidedTouched = false; preview(); });
     demand.addEventListener('input', preview); due.addEventListener('change', preview);
     const row = h('div', { class: 'plan-line' },
       h('div', { class: 'plan-sec in' }, h('div', { class: 'sec-title' }, 'Nhân viên nhập'),
@@ -1029,7 +1035,8 @@ async function pageProducts(root) {
   const [d, m, mats] = await Promise.all([api('/api/products/skus'), meta(), api('/api/catalog/materials')]);
   const f = h('form', { class: 'form-grid' }, field('Mã SKU', h('input', { name: 'code', required: true })), field('Tên', h('input', { name: 'name', required: true })),
     field('Nhóm', select('product_group', Object.entries(d.groups))), field('ĐVT', h('input', { name: 'unit', required: true, placeholder: 'bộ / cây / cái' })),
-    field('Thương hiệu', select('brand_id', [['', '—']].concat(m.brands.map(b => [b.id, b.name])))), h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Thêm SKU')));
+    ...(() => { const bp = brandPicker(m, {}); bp.sel.required = false; bp.sel.options[0].textContent = '— Chưa gắn thương hiệu (bán thành phẩm / hàng chung) —'; return bp.boxes; })(),
+    h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Thêm SKU')));
   f.addEventListener('submit', async (e) => { e.preventDefault(); try { await api('/api/products/skus', { method: 'POST', body: Object.fromEntries(new FormData(f)) }); toast('Đã thêm SKU'); PMETA = null; render(); } catch (err) { toast(err.message, true); } });
   const bomBox = h('div', {});
   const showBom = async (k) => {

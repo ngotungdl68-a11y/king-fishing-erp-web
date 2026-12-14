@@ -23,8 +23,10 @@ const linesEditor = (opts, cols) => { // dòng hàng động: [{name,label,type}
 };
 
 // =========================== 03. DANH MỤC SẢN XUẤT ===========================
+let PBRANDS = null;
 async function pageMatList(root, type) {
   const isBtp = type === 'btp';
+  if (!isBtp) PBRANDS = (await api('/api/brands/options').catch(() => ({ rows: [] }))).rows;
   const [rows, conv, fin, whs] = await Promise.all([api('/api/catalog03/items?type=' + type + (canDo('manage_catalog') ? '&all=1' : '')), isBtp ? [] : api('/api/conversions'), isBtp ? [] : api('/api/catalog03/finished'), api('/api/catalog/warehouses')]);
   const CAT = { chinh: 'NVL chính', phu: 'Vật tư phụ', bao_bi: 'Bao bì', ban_thanh_pham: 'Bán thành phẩm' }, MET = { dinh_muc: 'Theo định mức', chu_ky: 'Theo chu kỳ', dong_goi: 'Theo số hộp' };
   const W = isBtp ? 'bán thành phẩm' : 'nguyên vật liệu', canEdit = canDo('manage_catalog');
@@ -52,7 +54,8 @@ async function pageMatList(root, type) {
     return f;
   })() : null;
   const editPanel = (m) => () => openPanel(`Sửa ${W} · ${m.code}`, (body, close) => {
-    const f = h('form', { class: 'form-grid' }, ...matFields(m), submitBtn('Lưu thay đổi'));
+    const brOpt = (m.category === 'bao_bi' && !isBtp) ? fieldH('Bao bì / tem riêng của thương hiệu', select('brand_id', [['', '— Dùng chung mọi thương hiệu —']].concat((PBRANDS || []).map(x => [x.id, x.name])), m.brand_id), 'Phần mềm cảnh báo khi định mức của thương hiệu khác dùng bao bì / tem này') : null;
+    const f = h('form', { class: 'form-grid' }, ...matFields(m), brOpt, submitBtn('Lưu thay đổi'));
     f.addEventListener('submit', async (e) => { e.preventDefault(); const b = formObj(f); if (m.used) delete b.code;
       try { await api(`/api/catalog03/items/${m.id}`, { method: 'PATCH', body: b }); toast('Đã lưu, có ghi nhật ký thay đổi'); close(); render(); } catch (err) { toast(err.message, true); } });
     put(body, m.used ? h('p', { class: 'muted small' }, `Đã dùng trên: ${m.usage.join(', ')}.`) : h('p', { class: 'muted small' }, 'Chưa phát sinh chứng từ nào — sửa được tất cả các ô.'), f);
@@ -168,9 +171,11 @@ async function pagePartners(root, kind) {
     field('Hạn thanh toán (ngày)', h('input', { name: 'pay_days', type: 'number', min: 0 })), kind === 'khach_hang' ? field('Khách OEM', select('is_oem', [['', 'Không'], ['1', 'Có']])) : null, submitBtn('Thêm đối tác'));
   f.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(f.querySelector('button[type=submit]'), '/api/partners', formObj(f), 'Đã thêm đối tác')) render(); });
   const side = kind === 'ncc' ? 'phai_tra' : 'phai_thu';
+  const brs = kind === 'khach_hang' ? (await api('/api/brands?active=1').catch(() => ({ rows: [] }))).rows : [];
+  const brandsOf = (p) => brs.filter(b => b.owner_customer_id === p.id || b.partners.some(x => x.customer_id === p.id));
   put(root, card(kind === 'ncc' ? 'Danh mục nhà cung cấp' : 'Danh mục khách hàng', 'Một danh mục đối tác dùng chung cho mua hàng, bán hàng, OEM và công nợ — không tạo trùng (kiểm tra mã số thuế)', can ? f : null,
-    pad(h('div', { class: 'scroll' }, h('table', { class: 'mini cards' }, h('thead', {}, h('tr', {}, ['Mã', 'Tên', 'Loại', 'Mã số thuế', 'Điện thoại', 'Hạn TT', state.me.sensitive ? (kind === 'ncc' ? 'Phải trả' : 'Phải thu') : '', 'Mã MISA'].map(x => h('th', { scope: 'col' }, x)))),
-      h('tbody', {}, rows.map(p => h('tr', {}, h('td', {}, p.code), h('td', {}, p.name, p.is_oem ? h('span', { class: 'pill p1', style: 'margin-left:6px' }, 'OEM') : null), h('td', {}, p.kind_label), h('td', {}, p.tax_code || '—'), h('td', {}, p.phone || '—'),
+    pad(h('div', { class: 'scroll' }, h('table', { class: 'mini cards' }, h('thead', {}, h('tr', {}, ['Mã', 'Tên', 'Loại', kind === 'khach_hang' ? 'Thương hiệu' : null, 'Mã số thuế', 'Điện thoại', 'Hạn TT', state.me.sensitive ? (kind === 'ncc' ? 'Phải trả' : 'Phải thu') : '', 'Mã MISA'].filter(x => x !== null).map(x => h('th', { scope: 'col' }, x)))),
+      h('tbody', {}, rows.map(p => h('tr', {}, h('td', {}, p.code), h('td', {}, p.name, p.is_oem ? h('span', { class: 'pill p1', style: 'margin-left:6px' }, 'OEM') : null), h('td', {}, p.kind_label), kind === 'khach_hang' ? h('td', {}, h('span', { class: 'small' }, brandsOf(p).map(b => b.name).join(', ') || '—'), ' ', btn('Thương hiệu', () => customerBrandsPanel(p))) : null, h('td', {}, p.tax_code || '—'), h('td', {}, p.phone || '—'),
         h('td', { class: 'num' }, p.pay_days != null ? p.pay_days + ' ngày' : '—'), h('td', { class: 'num' }, p.debt ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); debtPanel(p, side); } }, money(p.debt[side])) : ''), h('td', {}, p.misa_code || h('span', { class: 'muted' }, 'chưa ánh xạ'))))))))));
 }
 const pageSuppliers = (root) => pagePartners(root, 'ncc');

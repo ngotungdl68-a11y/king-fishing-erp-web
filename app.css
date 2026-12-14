@@ -292,3 +292,14 @@ label.fh .fhint { color: var(--muted, #6b7280); font-size: 12.5px; line-height: 
 .brand-manager .bm-add { display: flex; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
 .brand-manager .bm-add input { flex: 1; min-width: 220px; }
 .brand-manager td input { min-width: 180px; }
+/* V2.11 Danh mục thương hiệu */
+.brand-new { border: 1px dashed var(--line, #c9ced6); border-radius: 8px; padding: 10px 12px; background: var(--bg-soft, #f6f7f9); }
+.brand-new .bm-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.brand-new .bm-head .muted { flex: 1; }
+.sim-warn { grid-column: 1 / -1; background: #FFF4E5; border: 1px solid #F3B36B; color: #8A4200; padding: 8px 10px; border-radius: 6px; }
+.br-logo { width: 36px; height: 36px; object-fit: contain; border-radius: 6px; border: 1px solid var(--line, #dde1e6); background: #fff; }
+.br-logo.big { width: 64px; height: 64px; }
+.br-logo-ph { display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 6px; background: var(--bg-soft, #eef1f5); font-size: 11px; font-weight: 700; }
+dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 8px 0; }
+dl.kv dt { color: var(--muted, #6b7280); } dl.kv dd { margin: 0; }
+.overlay .g-sec { overflow-x: auto; }

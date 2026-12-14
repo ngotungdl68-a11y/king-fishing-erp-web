@@ -116,14 +116,15 @@ const MENU = [
     ['Thông báo thay đổi', 'thong-bao-thay-doi', 'Xác nhận đã đọc, kiểm tra hiểu quy trình'],
     ['Tài liệu đào tạo', 'dao-tao', 'In tài liệu theo vị trí']] },
   { label: '08. Sản lượng & Tiền công', desc: 'Sản lượng nghiệm thu và tiền công', icon: I.bar, route: 'san-luong' },
-  { label: '09. Đối tác & Gia công', desc: 'Nhà cung cấp, khách hàng, mua bán, OEM', icon: I.tag, subs: [
+  { label: '09. Đối tác & Gia công', desc: 'Quản lý thương hiệu, đối tác và hợp đồng', icon: I.tag, subs: [
     ['Nhà cung cấp', 'dt-ncc', 'Danh mục và công nợ phải trả'],
     ['Khách hàng', 'dt-kh', 'Danh mục và công nợ phải thu'],
+    ['Danh mục thương hiệu', 'dt-thuong-hieu', 'Quản lý thương hiệu công ty và đối tác'],
     ['Đề nghị mua hàng', 'dt-de-nghi-mua', 'Bộ phận đề nghị, người có thẩm quyền duyệt'],
     ['Đơn mua hàng', 'dt-don-mua', 'Đặt hàng, hàng về, nhập kho'],
     ['Giao hàng', 'dt-giao-hang', 'Xuất bán, nghiệm thu với khách'],
     ['Công nợ đối tác', 'dt-cong-no', 'Phải thu, phải trả theo chứng từ'],
-    ['Thương hiệu & OEM', 'oem', 'Văn bằng, hợp đồng OEM, mẫu, báo giá']] },
+    ['Hợp đồng & mẫu OEM', 'oem', 'Hợp đồng gia công, duyệt mẫu, báo giá']] },
   { label: '10. Giá thành & Giá bán', desc: 'Tính giá thành và xây dựng giá bán', icon: I.calc, route: 'gia-thanh' },
   { label: '11. Kế toán & Báo cáo', desc: 'Đối chiếu, chi phí, công nợ, MISA', icon: I.file, subs: [
     ['Đối chiếu lệnh sản xuất', 'kt-lenh', 'Hồ sơ đầy đủ của từng lệnh'],
@@ -402,7 +403,7 @@ function pageSoon(root, title) {
 const PAGES = { 'ke-hoach': pagePlans, 'lenh-sx': pageOrders, 'lich-sx': pageSchedule, 'cap-vat-tu': pageMatRequests, 'phan-cong': pageAssign, 'bao-cao-sl': pageReports2, 'bao-loi': pageReports2, 'nhap-tp': pageFgReceipts, 'ban-thanh-pham': pageWip, 'tien-do': pageProgress, 'thong-ke': pageStats, 'san-pham': pageProducts, 'phe-duyet': pageApprovalsAll, 'kho': pageStock, 'danh-muc': pageCatalog, 'tai-khoan': pageUsers, 'doi-mat-khau': pagePassword, 'canh-bao': pageAlerts, 'uy-quyen': pageDelegations, 'nhat-ky': pageAudit, 'giao-viec': pageTasks, 'san-luong': pageLabor, 'ky-ke-toan': pageLockPeriods, 'dieu-hanh': pageDashboard,
   // V2.8
   'dm-nvl': pageNvl, 'dm-btp': pageBtp, 'dm-tp': pageFinished, 'dm-quy-cach': pagePackSpecsAll, 'dm-quy-chuan': pageStandards, 'dm-spm': pageNpd,
-  'dt-ncc': pageSuppliers, 'dt-kh': pageCustomers, 'dt-de-nghi-mua': pagePurchaseRequests, 'dt-don-mua': pagePurchaseOrders, 'dt-giao-hang': pageDeliveries, 'dt-cong-no': pageDebtsAll,
+  'dt-ncc': pageSuppliers, 'dt-kh': pageCustomers, 'dt-thuong-hieu': pageBrands, 'dt-de-nghi-mua': pagePurchaseRequests, 'dt-don-mua': pagePurchaseOrders, 'dt-giao-hang': pageDeliveries, 'dt-cong-no': pageDebtsAll,
   'gia-thanh': pageCosts, 'kt-lenh': pageOrderCheck, 'kt-nxt': pageStockLedger, 'kt-chi-phi': pageCosts, 'kt-do-dang': pageWipCost, 'kt-phan-bo': pagePools,
   'huong-dan': pageGuideCenter, 'huong-dan-vi-tri': pageRoleGuides, 'thong-bao-thay-doi': pageNotices, 'dao-tao': pageTraining,
   'kt-phai-thu': pageReceivable, 'kt-phai-tra': pagePayable, 'kt-doi-chieu-misa': pageMisaRecon, 'kt-xuat-misa': pageMisaExport };
