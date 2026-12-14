@@ -22,7 +22,7 @@ function h(tag, attrs = {}, ...kids) {
 const state = { me: null, role: localStorage.getItem('kf_role') || '' };
 
 // ---------- Cấu hình cá nhân (mục 02) ----------
-const DEFAULT_PREFS = { collapsed: false, kpiOpen: true, density: 1, hidden: [], order: null, filters: [] };
+const DEFAULT_PREFS = { collapsed: false, kpiOpen: true, density: 1, hidden: [], order: null, filters: [], onboarding: true, onboardingSeen: false };
 function prefsKey() { return 'kf_prefs_' + (state.me ? state.me.user.username : ''); }
 function loadPrefs() { try { return Object.assign({}, DEFAULT_PREFS, JSON.parse(localStorage.getItem(prefsKey()) || '{}')); } catch { return { ...DEFAULT_PREFS }; } }
 let prefs = { ...DEFAULT_PREFS };
@@ -83,7 +83,8 @@ const MENU = [
     ['Bảng điều hành', 'dieu-hanh', 'Xem nhanh sản xuất và việc chờ xử lý'],
     ['Cảnh báo & nhắc việc', 'canh-bao', 'Theo dõi và xử lý các cảnh báo'],
     ['Phê duyệt chờ xử lý', 'phe-duyet', 'Lệnh, kế hoạch, chứng từ chờ duyệt'],
-    ['Lịch công việc', 'lich', 'Việc và hạn xử lý theo ngày']] },
+    ['Lịch công việc', 'lich', 'Việc và hạn xử lý theo ngày'],
+    ['Hướng dẫn sử dụng', 'huong-dan', 'Hướng dẫn thiết lập và làm việc từng bước']] },
   // Nhóm 02 theo V2.3, mô tả cập nhật V2.4: 10 mục con, mỗi mục hai dòng (tên + mô tả đúng bảng mục 2 của đặc tả). Không có menu "Thành phẩm" riêng.
   { label: '02. Kế hoạch & Sản xuất', desc: 'Lập kế hoạch và điều hành sản xuất', icon: I.cal, numbered: true, subs: [
     ['Kế hoạch sản xuất', 'ke-hoach', 'Sản xuất mặt hàng gì, bao nhiêu, khi nào'],
@@ -111,7 +112,6 @@ const MENU = [
   // V2.9: hướng dẫn sử dụng, thông báo thay đổi, tài liệu đào tạo
   { label: '07. Nhân sự & Đào tạo', desc: 'Nhân viên, hướng dẫn, đào tạo', icon: I.users, subs: [
     ['Nhân viên & giao việc', 'giao-viec', 'Nhận và ký nhận nhiệm vụ'],
-    ['Trung tâm hướng dẫn', 'huong-dan', 'Tra cứu hướng dẫn mọi màn hình'],
     ['Hướng dẫn theo vị trí', 'huong-dan-vi-tri', 'Việc hằng ngày, checklist của từng vị trí'],
     ['Thông báo thay đổi', 'thong-bao-thay-doi', 'Xác nhận đã đọc, kiểm tra hiểu quy trình'],
     ['Tài liệu đào tạo', 'dao-tao', 'In tài liệu theo vị trí']] },
@@ -416,7 +416,7 @@ async function render() {
   $('#crumb').textContent = parent ? parent.label + ' / ' + label : label;
   renderMenu();
   if (typeof refreshNoticeBadge === 'function') refreshNoticeBadge();
-  try { await (PAGES[r] ? PAGES[r](root) : pageSoon(root, label)); }
+  try { await (PAGES[r] ? PAGES[r](root) : pageSoon(root, label)); if (typeof showPrechecks === 'function') showPrechecks(r, root); }
   catch (e) { if (e.status !== 401) root.replaceChildren(h('section', { class: 'card' }, h('p', { class: 'empty' }, e.message))); }
 }
 
@@ -429,7 +429,8 @@ async function boot() {
   $('#login').hidden = true; $('#shell').hidden = false;
   renderHeader();
   if (state.me.mustChangePassword && route() !== 'doi-mat-khau') { location.hash = '#/doi-mat-khau'; return; }
-  render();
+  await render();
+  if (typeof showOnboarding === 'function' && prefs.onboarding !== false && !prefs.onboardingSeen) showOnboarding(); // V2.9 mục 11
 }
 function showLogin() { $('#shell').hidden = true; $('#login').hidden = false; }
 

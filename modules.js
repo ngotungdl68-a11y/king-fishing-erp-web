@@ -257,8 +257,19 @@ async function pageStock(root) {
   moves.sort((a, b) => (b.can_sign ? 1 : 0) - (a.can_sign ? 1 : 0)); // phiếu chờ mình ký lên đầu
   const money = moves.some(m => 'unit_price' in m) || state.me.sensitive;
   let formKey = newKey();
+  // V2.9 mục 4: tạo danh mục không tạo tồn kho; tồn phát sinh qua phiếu nhập có ghi rõ nguồn
+  const [partnersAll, ordersAll] = canCreate ? await Promise.all([api('/api/partners').catch(() => []), api('/api/production/orders?pageSize=100').then(r => r.items).catch(() => [])]) : [[], []];
+  const SRC = [['ton_dau_ky', 'Nhập tồn đầu kỳ (chỉ một lần cho mỗi vật tư / kho)'], ['mua_ngoai', 'Nhập mua ngoài (ghi số hóa đơn / đơn mua)'], ['khach_gia_cong', 'NVL khách hàng gia công cung cấp'], ['btp_tu_san_xuat', 'Bán thành phẩm tự sản xuất'], ['chuyen_noi_bo', 'Chuyển từ kho kinh doanh nội bộ'], ['khac', 'Nhập khác (ghi rõ ở Ghi chú)']];
+  const srcSel = select('source', SRC), ownerSel = select('owner_customer_id', [['', '—']].concat(partnersAll.filter(p => p.kind !== 'ncc').map(p => [p.id, `${p.code} · ${p.name}`]))), orderSel = select('order_id', [['', '—']].concat(ordersAll.map(o => [o.id, `${o.code} · ${o.sku_name}`])));
+  const srcHint = h('small', { class: 'fhint' });
+  const HINT = { ton_dau_ky: 'Dùng khi bắt đầu dùng phần mềm, nhập số tồn thực tế đang có. Đã có phiếu nhập/xuất của vật tư này tại kho thì không nhập lại.', mua_ngoai: 'Nên lập qua 09 → Đơn mua hàng → Hàng về để tự ghi công nợ phải trả.',
+    khach_gia_cong: 'Vật tư thuộc sở hữu khách gia công (OEM), không tính vào giá vốn của công ty.', btp_tu_san_xuat: 'Chọn lệnh sản xuất đã tạo ra bán thành phẩm này.', chuyen_noi_bo: 'Phải lập tại 03 → Danh mục nguyên vật liệu → "Chuyển hàng kinh doanh sang nguyên vật liệu".', khac: 'Ghi rõ lý do ở ô Ghi chú.' };
+  const typeSel = select('move_type', [['xuat', 'Phiếu xuất'], ['nhap', 'Phiếu nhập']]);
+  const srcBox = h('label', { class: 'fh' }, 'Loại nhập kho', srcSel, srcHint), ownerBox = field('Khách hàng sở hữu vật tư', ownerSel), orderBox = field('Lệnh sản xuất tạo bán thành phẩm', orderSel);
+  const syncSrc = () => { const nhap = typeSel.value === 'nhap'; srcBox.hidden = !nhap; ownerBox.hidden = !nhap || srcSel.value !== 'khach_gia_cong'; orderBox.hidden = !nhap || srcSel.value !== 'btp_tu_san_xuat'; srcHint.textContent = HINT[srcSel.value] || ''; };
+  typeSel.addEventListener('change', syncSrc); srcSel.addEventListener('change', syncSrc);
   const form = h('form', { class: 'form-grid' },
-    field('Loại phiếu', select('move_type', [['xuat', 'Phiếu xuất'], ['nhap', 'Phiếu nhập']])),
+    field('Loại phiếu', typeSel), srcBox, ownerBox, orderBox,
     field('Kho', select('warehouse_id', warehouses.map(w => [w.id, `${w.code} · ${w.name}`]))),
     field('Vật tư', select('material_id', materials.map(m => [m.id, `${m.code} · ${m.name} (${m.unit})`]))),
     field('Số lượng', h('input', { name: 'quantity', type: 'number', min: 0, step: 'any', required: true })),
@@ -267,9 +278,10 @@ async function pageStock(root) {
     field('Chứng từ liên quan', h('input', { name: 'ref', placeholder: 'vd: LSX-024' })),
     field('Ghi chú', h('input', { name: 'note' })),
     h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Lập phiếu')));
+  syncSrc();
   form.addEventListener('submit', async (e) => {
     e.preventDefault(); const btn = form.querySelector('button[type=submit]'); if (btn.disabled) return;
-    const v = Object.fromEntries(new FormData(form));
+    const v = Object.fromEntries(new FormData(form)); if (v.move_type !== 'nhap') { delete v.source; delete v.owner_customer_id; delete v.order_id; }
     btn.disabled = true; btn.textContent = 'Đang ghi nhận…';
     try { const r = await api('/api/stock/moves', { method: 'POST', key: formKey, body: v }); formKey = newKey(); toast('Đã lập ' + r.code + ', chờ người nhận ký'); render(); }
     catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = 'Lập phiếu'; }
@@ -294,7 +306,7 @@ async function pageStock(root) {
       h('div', { class: 'scroll' }, h('table', { class: 'cards' },
         h('thead', {}, h('tr', {}, head.map(x => h('th', { scope: 'col' }, x)))),
         h('tbody', {}, moves.map(m => h('tr', {},
-          h('td', { 'data-label': 'Số phiếu' }, h('strong', {}, m.code)), h('td', { 'data-label': 'Loại' }, m.move_type === 'nhap' ? 'Nhập' : 'Xuất'), h('td', { 'data-label': 'Kho' }, m.warehouse_code),
+          h('td', { 'data-label': 'Số phiếu' }, h('strong', {}, m.code)), h('td', { 'data-label': 'Loại' }, m.move_type === 'nhap' ? h('span', {}, 'Nhập', m.source && m.source !== 'khac' ? h('div', { class: 'muted small' }, ({ ton_dau_ky: 'Tồn đầu kỳ', mua_ngoai: 'Mua ngoài', chuyen_noi_bo: 'Chuyển nội bộ', khach_gia_cong: 'Hàng khách gia công', btp_tu_san_xuat: 'BTP tự sản xuất', tra_lai_sx: 'Trả lại từ sản xuất' })[m.source] || '') : null) : 'Xuất'), h('td', { 'data-label': 'Kho' }, m.warehouse_code),
           h('td', { class: 'wrap', 'data-label': 'Vật tư' }, m.material_name), h('td', { class: 'num', 'data-label': 'Số lượng' }, `${m.quantity.toLocaleString('vi-VN')} ${m.unit}`),
           money ? h('td', { class: 'num', 'data-label': 'Thành tiền' }, fmtMoney(m.amount)) : null,
           h('td', { 'data-label': 'Người lập' }, m.created_by_name), h('td', { 'data-label': 'Người nhận' }, m.receiver_name),
