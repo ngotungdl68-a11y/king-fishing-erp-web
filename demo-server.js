@@ -542,6 +542,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
         addColumn(db, "skus", "kind", "TEXT NOT NULL DEFAULT 'thanh_pham'");
         addColumn(db, "boms", "created_at", "TEXT");
         addColumn(db, "production_orders", "bom_locked_at", "TEXT");
+        addColumn(db, "production_orders", "origin_reason", "TEXT");
         for (const [c, d] of [["supplier_id", "INTEGER"], ["po_line_id", "INTEGER"], ["doc_date", "TEXT"]]) addColumn(db, "stock_moves", c, d);
         addColumn(db, "stock_moves", "source", "TEXT");
         addColumn(db, "stock_moves", "owner_customer_id", "INTEGER");
@@ -2106,6 +2107,22 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
         order(S.RS6, X01, 9e3, -12, 1, "cho_quyet_toan", 9e3, 9e3);
         order(S.PN08, X01, 4500, 0, 10, "da_cap_vat_tu", 0, 0);
         order(S.YG8, X01, 8500, -5, 7, "dang_san_xuat", 3900, 0, { waiting: 600 });
+        {
+          const uidOf = (u) => db.prepare("SELECT id FROM users WHERE username = ?").get(u).id, planner = uidOf("bao");
+          const ordId = (i) => db.prepare("SELECT id FROM production_orders WHERE code = ?").get(`LSX-${yymm}-${String(i).padStart(4, "0")}`).id;
+          const mkPlan = (no, status, note) => db.prepare(`INSERT INTO production_plans (code, period, note, status, created_by, approved_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(`KHSX-${yymm}-${String(no).padStart(4, "0")}`, cur, note, status, planner, status === "da_duyet" ? hung : null, now).lastInsertRowid;
+          const line = (pid, sku2, g, qty, due, src, orderNo) => db.prepare(`INSERT INTO plan_lines (plan_id, sku_id, workshop_id, team_id, demand_qty, available_qty, wip_qty, need_qty, due_date, source, manager_id, start_date, decided_qty, decided_by, order_id)
+      VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?)`).run(pid, sku2, X01, TEAM[g], qty, qty, day(due), src, MGRG[g], day(-10), qty, hung, orderNo ? ordId(orderNo) : null).lastInsertRowid;
+          const p1 = mkPlan(1, "da_duyet", "K\u1EBF ho\u1EA1ch th\xE1ng theo \u0111\u01A1n \u0111\u1EA1i l\xFD v\xE0 t\u1ED3n an to\xE0n");
+          const l12 = line(p1, S.RS6, "theo", 3e4, 12, "don_hang", 6), l22 = line(p1, S.PN08, "phao", 1e4, 6, "kinh_doanh", 4);
+          line(p1, S.TR18, "truc", 1200, 15, "kinh_doanh", null);
+          db.prepare("UPDATE production_orders SET plan_line_id = ? WHERE id = ?").run(l12, ordId(6));
+          db.prepare("UPDATE production_orders SET plan_line_id = ? WHERE id = ?").run(l22, ordId(4));
+          const p2 = mkPlan(2, "cho_duyet", "B\u1ED5 sung h\xE0ng T\u1EBFt");
+          line(p2, S.YG8, "theo", 12e3, 25, "kinh_doanh", null);
+          db.prepare("UPDATE production_orders SET origin_reason = ? WHERE id = ?").run("\u0110\u01A1n g\u1EA5p kh\xE1ch OEM H\u1EA3i Long", ordId(10));
+          db.prepare("UPDATE production_orders SET origin_reason = ? WHERE id = ?").run("B\xF9 h\xE0ng l\u1ED7i QC l\xF4 tr\u01B0\u1EDBc", ordId(8));
+        }
         for (const [c, q] of [["THEO-RS-06", 6e3], ["THEO-YG-08", 5e3], ["TRUC-18", 300], ["PHAO-NANO-08", 3e3]]) db.prepare("UPDATE skus SET safety_stock = ? WHERE code = ?").run(q, c);
         const ords = db.prepare("SELECT * FROM production_orders").all();
         const byCode = (i) => ords[i - 1];
@@ -2821,9 +2838,12 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           return { sql: w.length ? w.join(" AND ") : "1=1", params: p };
         }
         const ORDER_SELECT = `SELECT o.*, k.code AS sku_code, k.name AS sku_name, k.unit, k.product_group, (SELECT sets_per_pack FROM pack_specs WHERE id = o.pack_spec_id) AS pack_size, (SELECT name FROM pack_specs WHERE id = o.pack_spec_id) AS pack_name, w.code AS workshop_code, w.name AS workshop_name, b.name AS brand_name,
-      cu.name AS customer_name, m.full_name AS manager_name, bm.version AS bom_version, tm.code AS team_code, tm.name AS team_name
+      cu.name AS customer_name, m.full_name AS manager_name, bm.version AS bom_version, tm.code AS team_code, tm.name AS team_name,
+      opp.id AS plan_id, opp.code AS plan_code, opp.period AS plan_period, opo.code AS parent_code
     FROM production_orders o JOIN skus k ON k.id = o.sku_id JOIN workshops w ON w.id = o.workshop_id LEFT JOIN brands b ON b.id = o.brand_id LEFT JOIN teams tm ON tm.id = o.team_id
-    LEFT JOIN customers cu ON cu.id = o.customer_id LEFT JOIN users m ON m.id = o.manager_id LEFT JOIN boms bm ON bm.id = o.bom_id`;
+    LEFT JOIN customers cu ON cu.id = o.customer_id LEFT JOIN users m ON m.id = o.manager_id LEFT JOIN boms bm ON bm.id = o.bom_id
+    LEFT JOIN plan_lines opl ON opl.id = o.plan_line_id LEFT JOIN production_plans opp ON opp.id = opl.plan_id
+    LEFT JOIN production_orders opo ON opo.id = o.parent_order_id`;
         function loadOrder(ctx, id) {
           const s = scope(ctx);
           const o = db.prepare(`${ORDER_SELECT} WHERE o.id = ? AND ${s.sql}`).get(id, ...s.params);
@@ -2944,6 +2964,11 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             w.push("o.status = ?");
             p.push(q.status);
           }
+          if (q.plan === "ngoai") w.push("o.plan_line_id IS NULL");
+          else if (/^\d+$/.test(q.plan || "")) {
+            w.push("o.plan_line_id IN (SELECT id FROM plan_lines WHERE plan_id = ?)");
+            p.push(Number(q.plan));
+          }
           if (q.due === "qua_han") {
             w.push(`o.due_date < ? AND o.status NOT IN ('hoan_thanh','da_dong','huy')`);
             p.push(C.today());
@@ -2985,6 +3010,8 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           const rows = listOrders(req.ctx, req.query).filter((o) => !req.query.tab || o.tab === req.query.tab).sort(SORTS.default);
           const cols = [
             ["code", "M\xE3 l\u1EC7nh"],
+            ["plan_code", "M\xE3 KHSX (tr\u1ED1ng = ngo\xE0i k\u1EBF ho\u1EA1ch)"],
+            ["origin_reason", "L\xFD do ngo\xE0i k\u1EBF ho\u1EA1ch"],
             ["sku_code", "SKU"],
             ["sku_name", "S\u1EA3n ph\u1EA9m"],
             ["workshop_code", "X\u01B0\u1EDFng"],
@@ -3085,7 +3112,64 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           audit(db, { user: ctx.user, action: "tao_chung_tu", objectType: "production_order", objectCode: code, changes: { sku: sku.code, to: team ? team.code : null, ke_hoach: plan, han: b.due_date || null }, ip });
           return { id: r.lastInsertRowid, code };
         }
-        app.post("/api/production/orders", need("submit"), idempotent((req) => ({ ok: true, ...createOrder(req.ctx, req.body || {}, req.ip) })));
+        const lineOrdered = (lineId) => db.prepare(`SELECT COALESCE(SUM(plan_qty), 0) v FROM production_orders WHERE plan_line_id = ? AND status != 'huy'`).get(lineId).v;
+        const lineRemaining = (l) => r3(Math.max(0, (l.decided_qty ?? l.need_qty ?? 0) - lineOrdered(l.id)));
+        function openPlanLines(ctx) {
+          const w = [`p.status = 'da_duyet'`], prm = [];
+          if (ctx.workshopId) {
+            w.push("l.workshop_id = ?");
+            prm.push(ctx.workshopId);
+          }
+          if (ctx.teamId) {
+            w.push("(l.team_id = ? OR l.team_id IS NULL OR l.team_id IN (SELECT id FROM teams WHERE parent_id = ?))");
+            prm.push(ctx.teamId, ctx.teamId);
+          }
+          return db.prepare(`SELECT l.*, p.code AS plan_code, p.period, p.approved_by, k.code AS sku_code, k.name AS sku_name, k.unit, tm.name AS team_name
+      FROM plan_lines l JOIN production_plans p ON p.id = l.plan_id JOIN skus k ON k.id = l.sku_id LEFT JOIN teams tm ON tm.id = l.team_id WHERE ${w.join(" AND ")} ORDER BY p.id DESC, l.id`).all(...prm).map((l) => ({ ...l, decided_qty: l.decided_qty ?? l.need_qty, ordered_qty: r3(lineOrdered(l.id)), remaining_qty: lineRemaining(l), purpose: purposeOf(l.source) }));
+        }
+        app.get("/api/production/plan-links", need("view"), (req, res) => {
+          const lines = openPlanLines(req.ctx);
+          const plans = db.prepare(`SELECT id, code, period FROM production_plans WHERE status = 'da_duyet' ORDER BY id DESC`).all();
+          res.json({ plans, lines: lines.filter((l) => l.remaining_qty > 0) });
+        });
+        app.post("/api/production/orders", need("submit"), idempotent((req) => {
+          const b = { ...req.body || {} }, ctx = req.ctx, origin = b.origin;
+          if (!["ke_hoach", "ngoai_ke_hoach"].includes(origin)) throw new Denied(400, "ORIGIN_REQUIRED", "Ch\u1ECDn ngu\u1ED3n g\u1ED1c l\u1EC7nh s\u1EA3n xu\u1EA5t: theo k\u1EBF ho\u1EA1ch s\u1EA3n xu\u1EA5t ho\u1EB7c ph\xE1t sinh ngo\xE0i k\u1EBF ho\u1EA1ch.");
+          if (origin === "ngoai_ke_hoach") {
+            const reason = String(b.origin_reason || "").trim();
+            if (!reason) throw new Denied(400, "REASON_REQUIRED", "L\u1EC7nh ph\xE1t sinh ngo\xE0i k\u1EBF ho\u1EA1ch: nh\u1EADp l\xFD do ph\xE1t sinh (VD: \u0111\u01A1n g\u1EA5p kh\xE1ch VIP, b\xF9 h\xE0ng l\u1ED7i QC\u2026).");
+            delete b.plan_line_id;
+            const r2 = createOrder(ctx, b, req.ip);
+            db.prepare("UPDATE production_orders SET origin_reason = ? WHERE id = ?").run(reason, r2.id);
+            const o2 = db.prepare("SELECT * FROM production_orders WHERE id = ?").get(r2.id);
+            C.setStatus(db, o2, "cho_duyet", ctx.user, "L\u1EC7nh ngo\xE0i k\u1EBF ho\u1EA1ch: " + reason);
+            return { ok: true, ...r2, status: "cho_duyet" };
+          }
+          const l = db.prepare(`SELECT l.*, p.status AS plan_status, p.code AS plan_code, p.approved_by FROM plan_lines l JOIN production_plans p ON p.id = l.plan_id WHERE l.id = ?`).get(Number(b.plan_line_id));
+          if (!l) throw new Denied(400, "PLAN_REQUIRED", "Ch\u1ECDn m\xE3 k\u1EBF ho\u1EA1ch s\u1EA3n xu\u1EA5t (KHSX).");
+          if (l.plan_status !== "da_duyet") throw new Denied(409, "PLAN_NOT_APPROVED", `K\u1EBF ho\u1EA1ch ${l.plan_code} ch\u01B0a \u0111\u01B0\u1EE3c duy\u1EC7t \u2014 ch\u1EC9 l\u1EADp l\u1EC7nh t\u1EEB k\u1EBF ho\u1EA1ch \u0111\xE3 duy\u1EC7t.`);
+          const remaining = lineRemaining(l), qty = Number(b.plan_qty);
+          if (remaining <= 0) throw new Denied(409, "PLAN_FULFILLED", `K\u1EBF ho\u1EA1ch ${l.plan_code} \u0111\xE3 l\xEAn l\u1EC7nh \u0111\u1EE7 s\u1ED1 l\u01B0\u1EE3ng quy\u1EBFt \u0111\u1ECBnh.`);
+          if (qty > remaining) throw new Denied(409, "PLAN_EXCEEDED", `S\u1ED1 l\u01B0\u1EE3ng ${qty} v\u01B0\u1EE3t s\u1ED1 c\xF2n l\u1EA1i ch\u01B0a l\xEAn l\u1EC7nh c\u1EE7a k\u1EBF ho\u1EA1ch ${l.plan_code} (${remaining}). Ph\u1EA7n v\u01B0\u1EE3t l\u1EADp l\u1EC7nh "Ph\xE1t sinh ngo\xE0i k\u1EBF ho\u1EA1ch" c\xF3 l\xFD do.`);
+          const r = createOrder(ctx, {
+            ...b,
+            sku_id: l.sku_id,
+            workshop_id: l.workshop_id,
+            team_id: l.team_id || b.team_id,
+            plan_line_id: l.id,
+            order_type: purposeOf(l.source) === "oem" ? "oem" : b.order_type || "noi_bo",
+            customer_id: l.customer_id || b.customer_id,
+            manager_id: b.manager_id || l.manager_id,
+            due_date: b.due_date || l.due_date,
+            start_date: b.start_date || l.start_date
+          }, req.ip);
+          if (!l.order_id) db.prepare("UPDATE plan_lines SET order_id = ? WHERE id = ?").run(r.id, l.id);
+          const eb = effectiveBom(l.sku_id);
+          db.prepare("UPDATE production_orders SET approved_by = ?, bom_id = COALESCE(?, bom_id), bom_locked_at = ? WHERE id = ?").run(l.approved_by, eb ? eb.id : null, C.nowIso(), r.id);
+          const o = db.prepare("SELECT * FROM production_orders WHERE id = ?").get(r.id);
+          C.setStatus(db, o, "cho_vat_tu", ctx.user, `Ph\xE1t h\xE0nh theo k\u1EBF ho\u1EA1ch ${l.plan_code} \u0111\xE3 duy\u1EC7t`);
+          return { ok: true, ...r, status: "cho_vat_tu", remaining: r3(remaining - qty) };
+        }));
         app.patch("/api/production/orders/:id", need("edit_draft"), (req, res) => {
           let o;
           try {
@@ -3267,11 +3351,12 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             w.push("l.team_id = ?");
             prm.push(Number(req.query.team));
           }
-          const lines = db.prepare(`SELECT l.*, k.code AS sku_code, k.name AS sku_name, k.unit, k.no_restock, b.name AS brand_name, w.code AS workshop_code, tm.name AS team_name, mg.full_name AS manager_name, o.code AS order_code
+          const lines = db.prepare(`SELECT l.*, k.code AS sku_code, k.name AS sku_name, k.unit, k.no_restock, b.name AS brand_name, w.code AS workshop_code, tm.name AS team_name, mg.full_name AS manager_name,
+      (SELECT GROUP_CONCAT(code, ', ') FROM production_orders WHERE plan_line_id = l.id AND status != 'huy') AS order_code
       FROM plan_lines l JOIN skus k ON k.id = l.sku_id LEFT JOIN brands b ON b.id = k.brand_id LEFT JOIN users mg ON mg.id = l.manager_id
       JOIN workshops w ON w.id = l.workshop_id LEFT JOIN teams tm ON tm.id = l.team_id LEFT JOIN production_orders o ON o.id = l.order_id WHERE ${w.length ? w.join(" AND ") : "1=1"} ORDER BY l.id`).all(...prm);
           const scoped = !!(req.ctx.workshopId || req.query.team);
-          res.json(plans.map((p) => ({ ...p, lines: lines.filter((l) => l.plan_id === p.id).map((l) => ({ ...l, purpose: purposeOf(l.source), purpose_label: PURPOSES[purposeOf(l.source)], decided_qty: l.decided_qty ?? l.need_qty })) })).filter((p) => p.lines.length || !scoped));
+          res.json(plans.map((p) => ({ ...p, lines: lines.filter((l) => l.plan_id === p.id).map((l) => ({ ...l, purpose: purposeOf(l.source), purpose_label: PURPOSES[purposeOf(l.source)], decided_qty: l.decided_qty ?? l.need_qty, ordered_qty: r3(lineOrdered(l.id)), remaining_qty: lineRemaining(l) })) })).filter((p) => p.lines.length || !scoped));
         });
         const PURPOSES = { kinh_doanh: "S\u1EA3n xu\u1EA5t h\xE0ng kinh doanh", don_hang: "S\u1EA3n xu\u1EA5t theo \u0111\u01A1n \u0111\u1EB7t h\xE0ng", oem: "S\u1EA3n xu\u1EA5t gia c\xF4ng OEM", thu_nghiem: "S\u1EA3n xu\u1EA5t th\u1EED nghi\u1EC7m" };
         const purposeOf = (v) => PURPOSES[v] ? v : { "\u0110\u01A1n h\xE0ng": "don_hang", "OEM": "oem", "D\u1EF1 b\xE1o": "kinh_doanh", "T\u1ED3n an to\xE0n": "kinh_doanh", "H\xE0ng m\u1EABu": "thu_nghiem", "Thay th\u1EBF / b\u1EA3o h\xE0nh": "don_hang" }[v] || "don_hang";
@@ -3349,7 +3434,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           const b = req.body || {}, lines = Array.isArray(b.lines) ? b.lines : [];
           if (!/^\d{4}-\d{2}$/.test(b.period || "")) throw new Denied(400, "BAD_PERIOD", "K\u1EF3 k\u1EBF ho\u1EA1ch d\u1EA1ng th\xE1ng/n\u0103m.");
           if (!lines.length) throw new Denied(400, "NO_LINES", "K\u1EBF ho\u1EA1ch ph\u1EA3i c\xF3 \xEDt nh\u1EA5t m\u1ED9t d\xF2ng.");
-          const code = nextCode(db, "production_plans", "KH");
+          const code = nextCode(db, "production_plans", "KHSX");
           const pid = db.prepare(`INSERT INTO production_plans (code, period, note, created_by, created_at) VALUES (?, ?, ?, ?, ?)`).run(code, b.period, b.note || null, req.ctx.user.id, C.nowIso()).lastInsertRowid;
           lines.forEach((l, i) => {
             const at = lines.length > 1 ? `D\xF2ng ${i + 1}: ` : "";
@@ -3424,8 +3509,10 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           if (!can(ctx, "submit")) throw new Denied(403, "FORBIDDEN", "Kh\xF4ng c\xF3 quy\u1EC1n l\u1EADp l\u1EC7nh.");
           if (p.status !== "da_duyet") throw new Denied(409, "INVALID_STATE", "Ch\u1EC9 ph\xE1t h\xE0nh l\u1EC7nh t\u1EEB k\u1EBF ho\u1EA1ch \u0111\xE3 duy\u1EC7t.");
           const made = [], skipped = [];
-          for (const l of db.prepare("SELECT * FROM plan_lines WHERE plan_id = ? AND order_id IS NULL AND COALESCE(decided_qty, need_qty) > 0").all(p.id)) {
+          for (const l of db.prepare("SELECT * FROM plan_lines WHERE plan_id = ? AND COALESCE(decided_qty, need_qty) > 0").all(p.id)) {
             if (ctx.workshopId && l.workshop_id !== ctx.workshopId) continue;
+            const rest = lineRemaining(l);
+            if (!(rest > 0)) continue;
             const sp = "gen_" + l.id;
             db.exec(`SAVEPOINT ${sp}`);
             try {
@@ -3433,7 +3520,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
                 sku_id: l.sku_id,
                 workshop_id: l.workshop_id,
                 team_id: l.team_id,
-                plan_qty: l.decided_qty ?? l.need_qty,
+                plan_qty: rest,
                 start_date: l.start_date,
                 due_date: l.due_date,
                 manager_id: l.manager_id,
@@ -3442,7 +3529,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
                 order_type: l.source === "oem" ? "oem" : "noi_bo",
                 customer_id: l.customer_id
               }, req.ip);
-              db.prepare("UPDATE plan_lines SET order_id = ? WHERE id = ?").run(r.id, l.id);
+              if (!l.order_id) db.prepare("UPDATE plan_lines SET order_id = ? WHERE id = ?").run(r.id, l.id);
               const o = db.prepare("SELECT * FROM production_orders WHERE id = ?").get(r.id);
               db.prepare("UPDATE production_orders SET approved_by = ? WHERE id = ?").run(p.approved_by, o.id);
               C.setStatus(db, o, "cho_vat_tu", ctx.user, `Ph\xE1t h\xE0nh theo k\u1EBF ho\u1EA1ch ${p.code} \u0111\xE3 duy\u1EC7t`);
@@ -5710,24 +5797,24 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
         G("HD-02-01", "ke-hoach", "02", "K\u1EBF ho\u1EA1ch s\u1EA3n xu\u1EA5t", {
           roles: MGR,
           purpose: "X\xE1c \u0111\u1ECBnh s\u1EA3n xu\u1EA5t m\u1EB7t h\xE0ng g\xEC, bao nhi\xEAu, khi n\xE0o; ph\xE1t h\xE0nh l\u1EC7nh s\u1EA3n xu\u1EA5t ch\xEDnh th\u1EE9c.",
-          steps: ["M\u1EDF 02 \u2192 K\u1EBF ho\u1EA1ch s\u1EA3n xu\u1EA5t, ch\u1ECDn k\u1EF3 k\u1EBF ho\u1EA1ch.", "M\u1ED7i d\xF2ng: ch\u1ECDn m\u1EE5c \u0111\xEDch (kinh doanh / \u0111\u01A1n h\xE0ng / OEM / th\u1EED nghi\u1EC7m), s\u1EA3n ph\u1EA9m, nh\u1EADp s\u1ED1 l\u01B0\u1EE3ng c\u1EA7n \u0111\xE1p \u1EE9ng (\xF4 tr\u1EAFng).", 'Ph\u1EA7n m\u1EC1m t\u1EF1 t\xEDnh t\u1ED3n kh\u1EA3 d\u1EE5ng, \u0111ang s\u1EA3n xu\u1EA5t, s\u1ED1 \u0111\u1EC1 xu\u1EA5t (\xF4 x\xE1m). B\u1EA5m "Xem chi ti\u1EBFt" \u0111\u1EC3 xem ngu\u1ED3n s\u1ED1 li\u1EC7u.', "Nh\u1EADp s\u1ED1 l\u01B0\u1EE3ng quy\u1EBFt \u0111\u1ECBnh (\xF4 v\xE0ng); kh\xE1c s\u1ED1 \u0111\u1EC1 xu\u1EA5t ph\u1EA3i ghi l\xFD do.", 'B\u1EA5m "L\u1EADp k\u1EBF ho\u1EA1ch", r\u1ED3i "G\u1EEDi duy\u1EC7t".', 'Sau khi \u0111\u01B0\u1EE3c duy\u1EC7t, b\u1EA5m "Ph\xE1t h\xE0nh l\u1EC7nh s\u1EA3n xu\u1EA5t" \u0111\u1EC3 t\u1EA1o l\u1EC7nh theo s\u1ED1 quy\u1EBFt \u0111\u1ECBnh.'],
+          steps: ["M\u1EDF 02 \u2192 K\u1EBF ho\u1EA1ch s\u1EA3n xu\u1EA5t, ch\u1ECDn k\u1EF3 k\u1EBF ho\u1EA1ch.", "M\u1ED7i d\xF2ng: ch\u1ECDn m\u1EE5c \u0111\xEDch (kinh doanh / \u0111\u01A1n h\xE0ng / OEM / th\u1EED nghi\u1EC7m), s\u1EA3n ph\u1EA9m, nh\u1EADp s\u1ED1 l\u01B0\u1EE3ng c\u1EA7n \u0111\xE1p \u1EE9ng (\xF4 tr\u1EAFng).", 'Ph\u1EA7n m\u1EC1m t\u1EF1 t\xEDnh t\u1ED3n kh\u1EA3 d\u1EE5ng, \u0111ang s\u1EA3n xu\u1EA5t, s\u1ED1 \u0111\u1EC1 xu\u1EA5t (\xF4 x\xE1m). B\u1EA5m "Xem chi ti\u1EBFt" \u0111\u1EC3 xem ngu\u1ED3n s\u1ED1 li\u1EC7u.', "Nh\u1EADp s\u1ED1 l\u01B0\u1EE3ng quy\u1EBFt \u0111\u1ECBnh (\xF4 v\xE0ng); kh\xE1c s\u1ED1 \u0111\u1EC1 xu\u1EA5t ph\u1EA3i ghi l\xFD do.", 'B\u1EA5m "L\u1EADp k\u1EBF ho\u1EA1ch", r\u1ED3i "G\u1EEDi duy\u1EC7t". Gi\xE1m \u0111\u1ED1c duy\u1EC7t (ng\u01B0\u1EDDi duy\u1EC7t kh\xE1c ng\u01B0\u1EDDi l\u1EADp).', 'K\u1EBF ho\u1EA1ch "\u0110\xE3 duy\u1EC7t": b\u1EA5m "+ T\u1EA1o l\u1EC7nh s\u1EA3n xu\u1EA5t" \u1EDF \u0111\u1EA7u k\u1EBF ho\u1EA1ch ho\u1EB7c \u1EDF t\u1EEBng d\xF2ng \u2014 ph\u1EA7n m\u1EC1m chuy\u1EC3n sang 02. L\u1EC7nh s\u1EA3n xu\u1EA5t, m\u1EDF s\u1EB5n form v\u1EDBi m\xE3 KHSX, s\u1EA3n ph\u1EA9m, nh\xF3m v\xE0 s\u1ED1 l\u01B0\u1EE3ng c\xF2n l\u1EA1i ch\u01B0a l\xEAn l\u1EC7nh.', 'C\xF3 th\u1EC3 chia nh\u1ECF: m\u1ED7i l\u1EA7n t\u1EA1o m\u1ED9t l\u1EC7nh v\u1EDBi s\u1ED1 l\u01B0\u1EE3ng nh\u1ECF h\u01A1n; c\u1ED9t "L\u1EC7nh" hi\u1EC7n c\xE1c l\u1EC7nh \u0111\xE3 t\u1EA1o, "\u0110\xE3 l\xEAn l\u1EC7nh" v\xE0 "c\xF2n" bao nhi\xEAu.', 'Mu\u1ED1n l\u1EADp m\u1ED9t l\u1EC7nh cho to\xE0n b\u1ED9 s\u1ED1 c\xF2n l\u1EA1i c\u1EE7a m\u1ECDi d\xF2ng: b\u1EA5m "Ph\xE1t h\xE0nh l\u1EC7nh cho to\xE0n b\u1ED9 s\u1ED1 c\xF2n l\u1EA1i".'],
           before: ["Danh m\u1EE5c th\xE0nh ph\u1EA9m c\xF3 BOM \u0111\xE3 duy\u1EC7t.", "T\u1ED3n kho an to\xE0n c\u1EE7a SKU \u0111\xE3 khai b\xE1o (n\u1EBFu d\xF9ng g\u1EE3i \xFD)."],
-          after: ["L\u1EC7nh \u1EDF tr\u1EA1ng th\xE1i ch\u1EDD v\u1EADt t\u01B0 \u2192 l\u1EADp Y\xEAu c\u1EA7u c\u1EA5p v\u1EADt t\u01B0."],
+          after: ["L\u1EC7nh t\u1EA1o theo k\u1EBF ho\u1EA1ch \u0111\xE3 duy\u1EC7t \u0111\u01B0\u1EE3c ph\xE1t h\xE0nh ngay (ch\u1EDD v\u1EADt t\u01B0) \u2192 l\u1EADp Y\xEAu c\u1EA7u c\u1EA5p v\u1EADt t\u01B0.", "S\u1ED1 c\xF2n l\u1EA1i = s\u1ED1 quy\u1EBFt \u0111\u1ECBnh duy\u1EC7t \u2212 t\u1ED5ng s\u1ED1 l\u01B0\u1EE3ng c\xE1c l\u1EC7nh \u0111\xE3 t\u1EA1o (l\u1EC7nh h\u1EE7y \u0111\u01B0\u1EE3c tr\u1EA3 l\u1EA1i s\u1ED1)."],
           checklist: ["\u0110\u1ED1i chi\u1EBFu \u0111\u01A1n h\xE0ng / h\u1EE3p \u0111\u1ED3ng tr\u01B0\u1EDBc khi nh\u1EADp nhu c\u1EA7u.", "Ghi l\xFD do khi s\u1ED1 quy\u1EBFt \u0111\u1ECBnh kh\xE1c \u0111\u1EC1 xu\u1EA5t."],
           conditions: ["\u0110\u1EC1 xu\u1EA5t = MAX(0, c\u1EA7n \u0111\xE1p \u1EE9ng \u2212 t\u1ED3n kh\u1EA3 d\u1EE5ng \u2212 \u0111ang s\u1EA3n xu\u1EA5t \u0111\xFAng h\u1EA1n ch\u01B0a ph\xE2n b\u1ED5).", "Ng\u01B0\u1EDDi duy\u1EC7t k\u1EBF ho\u1EA1ch kh\xE1c ng\u01B0\u1EDDi l\u1EADp."],
           related: ["lenh-sx", "cap-vat-tu", "tien-do", "dt-de-nghi-mua", "dieu-hanh"],
-          ui_terms: ["L\u1EADp k\u1EBF ho\u1EA1ch", "G\u1EEDi duy\u1EC7t", "Ph\xE1t h\xE0nh l\u1EC7nh s\u1EA3n xu\u1EA5t", "Xem chi ti\u1EBFt"]
+          ui_terms: ["L\u1EADp k\u1EBF ho\u1EA1ch", "G\u1EEDi duy\u1EC7t", "+ T\u1EA1o l\u1EC7nh s\u1EA3n xu\u1EA5t", "Ph\xE1t h\xE0nh l\u1EC7nh cho to\xE0n b\u1ED9 s\u1ED1 c\xF2n l\u1EA1i", "Xem chi ti\u1EBFt"]
         }),
         G("HD-02-02", "lenh-sx", "02", "L\u1EC7nh s\u1EA3n xu\u1EA5t", {
           roles: [...MGR, "qc", "kho", "ke_toan"],
           purpose: "L\u1EADp v\xE0 qu\u1EA3n l\xFD t\u1EEBng l\u1EC7nh: duy\u1EC7t, c\u1EA5p v\u1EADt t\u01B0, s\u1EA3n xu\u1EA5t, QC, nh\u1EADp kho, quy\u1EBFt to\xE1n, \u0111\xF3ng l\u1EC7nh.",
-          steps: ["M\u1EDF 02 \u2192 L\u1EC7nh s\u1EA3n xu\u1EA5t. L\u1ECDc theo tr\u1EA1ng th\xE1i, nh\xF3m, s\u1EA3n ph\u1EA9m.", 'L\u1EADp l\u1EC7nh l\u1EBB: b\u1EA5m "T\u1EA1o l\u1EC7nh s\u1EA3n xu\u1EA5t", ch\u1ECDn s\u1EA3n ph\u1EA9m (quy c\xE1ch \u0111\xF3ng g\xF3i l\u1EA5y m\u1EB7c \u0111\u1ECBnh theo SKU), s\u1ED1 l\u01B0\u1EE3ng, h\u1EA1n.', "B\u1EA5m v\xE0o m\xE3 l\u1EC7nh \u0111\u1EC3 m\u1EDF chi ti\u1EBFt: xem s\u1ED1 \u0111\u1EA1t QC, ch\u1EDD \u0111\xF3ng h\u1ED9p, \u0111\xE3 \u0111\xF3ng h\u1ED9p, \u0111\xE3 nh\u1EADp kho, v\u1EADt t\u01B0 theo BOM.", 'D\xF9ng c\xE1c n\xFAt thao t\xE1c theo b\u01B0\u1EDBc: "G\u1EEDi duy\u1EC7t" \u2192 "Duy\u1EC7t l\u1EC7nh" \u2192 \u2026 \u2192 "\u0110\xF3ng l\u1EC7nh".', 'C\u1EA7n \u0111\u1ED5i s\u1ED1 l\u01B0\u1EE3ng / th\u1EDDi h\u1EA1n: b\u1EA5m "\u0110i\u1EC1u ch\u1EC9nh s\u1ED1 l\u01B0\u1EE3ng / th\u1EDDi h\u1EA1n" (ph\u1EA3i \u0111\u01B0\u1EE3c duy\u1EC7t).', 'K\u1EBF to\xE1n: b\u1EA5m "H\u1ED3 s\u01A1 k\u1EBF to\xE1n" \u0111\u1EC3 xem to\xE0n b\u1ED9 ch\u1EE9ng t\u1EEB c\u1EE7a l\u1EC7nh.'],
-          before: ["K\u1EBF ho\u1EA1ch \u0111\xE3 duy\u1EC7t ho\u1EB7c c\xF3 nhu c\u1EA7u \u0111\u1ED9t xu\u1EA5t \u0111\u01B0\u1EE3c ph\xE9p."],
+          steps: ["M\u1EDF 02 \u2192 L\u1EC7nh s\u1EA3n xu\u1EA5t. L\u1ECDc theo tr\u1EA1ng th\xE1i, nh\xF3m, s\u1EA3n ph\u1EA9m.", 'B\u1EA5m "+ T\u1EA1o l\u1EC7nh", ch\u1ECDn "Ngu\u1ED3n g\u1ED1c l\u1EC7nh s\u1EA3n xu\u1EA5t" (b\u1EAFt bu\u1ED9c).', 'Theo k\u1EBF ho\u1EA1ch s\u1EA3n xu\u1EA5t: "Ch\u1ECDn m\xE3 KHSX" (ch\u1EC9 hi\u1EC7n k\u1EBF ho\u1EA1ch \u0111\xE3 duy\u1EC7t c\xF2n s\u1ED1 l\u01B0\u1EE3ng). S\u1EA3n ph\u1EA9m, nh\xF3m, s\u1ED1 l\u01B0\u1EE3ng c\xF2n l\u1EA1i t\u1EF1 \u0111i\u1EC1n; \u0111\u01B0\u1EE3c s\u1EEDa gi\u1EA3m \u0111\u1EC3 chia nh\u1ECF l\u1EC7nh, kh\xF4ng \u0111\u01B0\u1EE3c v\u01B0\u1EE3t s\u1ED1 c\xF2n l\u1EA1i. B\u1EA5m "Ph\xE1t h\xE0nh l\u1EC7nh theo k\u1EBF ho\u1EA1ch".', 'Ph\xE1t sinh ngo\xE0i k\u1EBF ho\u1EA1ch: nh\u1EADp "L\xFD do ph\xE1t sinh" (VD: \u0111\u01A1n g\u1EA5p kh\xE1ch VIP, b\xF9 h\xE0ng l\u1ED7i QC), ch\u1ECDn s\u1EA3n ph\u1EA9m, s\u1ED1 l\u01B0\u1EE3ng, h\u1EA1n. B\u1EA5m "G\u1EEDi duy\u1EC7t l\u1EC7nh ngo\xE0i k\u1EBF ho\u1EA1ch" \u2014 l\u1EC7nh ch\u1EDD Gi\xE1m \u0111\u1ED1c duy\u1EC7t m\u1EDBi ch\u1EA1y.', 'C\u1ED9t "Ngu\u1ED3n g\u1ED1c / M\xE3 KHSX": b\u1EA5m m\xE3 KHSX \u0111\u1EC3 xem k\u1EBF ho\u1EA1ch; nh\xE3n cam "Ngo\xE0i k\u1EBF ho\u1EA1ch" l\xE0 l\u1EC7nh t\u1EA1o \u0111\u1ED9c l\u1EADp. L\u1ECDc b\u1EB1ng \xF4 "Theo k\u1EBF ho\u1EA1ch (KHSX)".', "B\u1EA5m v\xE0o m\xE3 l\u1EC7nh \u0111\u1EC3 m\u1EDF chi ti\u1EBFt: xem s\u1ED1 \u0111\u1EA1t QC, ch\u1EDD \u0111\xF3ng h\u1ED9p, \u0111\xE3 \u0111\xF3ng h\u1ED9p, \u0111\xE3 nh\u1EADp kho, v\u1EADt t\u01B0 theo BOM.", 'D\xF9ng c\xE1c n\xFAt thao t\xE1c theo b\u01B0\u1EDBc: "G\u1EEDi duy\u1EC7t" \u2192 "Duy\u1EC7t l\u1EC7nh" \u2192 \u2026 \u2192 "\u0110\xF3ng l\u1EC7nh".', 'C\u1EA7n \u0111\u1ED5i s\u1ED1 l\u01B0\u1EE3ng / th\u1EDDi h\u1EA1n: b\u1EA5m "\u0110i\u1EC1u ch\u1EC9nh s\u1ED1 l\u01B0\u1EE3ng / th\u1EDDi h\u1EA1n" (ph\u1EA3i \u0111\u01B0\u1EE3c duy\u1EC7t).', 'K\u1EBF to\xE1n: b\u1EA5m "H\u1ED3 s\u01A1 k\u1EBF to\xE1n" \u0111\u1EC3 xem to\xE0n b\u1ED9 ch\u1EE9ng t\u1EEB c\u1EE7a l\u1EC7nh.'],
+          before: ["K\u1EBF ho\u1EA1ch \u0111\xE3 duy\u1EC7t (theo k\u1EBF ho\u1EA1ch), ho\u1EB7c l\xFD do ph\xE1t sinh r\xF5 r\xE0ng (ngo\xE0i k\u1EBF ho\u1EA1ch)."],
           after: ["L\u1EC7nh duy\u1EC7t xong ch\u1ED1t phi\xEAn b\u1EA3n BOM \u0111ang hi\u1EC7u l\u1EF1c (BOM m\u1EDBi sau \u0111\xF3 kh\xF4ng \u0111\u1ED5i l\u1EC7nh n\xE0y)."],
           checklist: ["Ki\u1EC3m tra quy c\xE1ch \u0111\xF3ng g\xF3i c\u1EE7a l\u1EC7nh.", "Kh\xF4ng h\u1EE7y l\u1EC7nh \u0111\xE3 giao v\u1EADt t\u01B0 (ph\u1EA3i tr\u1EA3 v\u1EADt t\u01B0 v\xE0 quy\u1EBFt to\xE1n)."],
           conditions: ["Ng\u01B0\u1EDDi duy\u1EC7t kh\xE1c ng\u01B0\u1EDDi l\u1EADp.", "L\u1EC7nh ch\u1EC9 \u0111\xF3ng khi h\u1EBFt b\xE1n th\xE0nh ph\u1EA9m, h\u1EBFt b\u1ED9 ch\u1EDD \u0111\xF3ng h\u1ED9p, h\u1EBFt phi\u1EBFu \u0111\xF3ng h\u1ED9p ch\u1EDD nh\u1EADp v\xE0 \u0111\xE3 quy\u1EBFt to\xE1n v\u1EADt t\u01B0."],
           related: ["ke-hoach", "cap-vat-tu", "phan-cong", "bao-cao-sl", "ban-thanh-pham", "nhap-tp", "tien-do", "kt-lenh", "gia-thanh"],
-          ui_terms: ["T\u1EA1o l\u1EC7nh s\u1EA3n xu\u1EA5t", "G\u1EEDi duy\u1EC7t", "Duy\u1EC7t l\u1EC7nh", "\u0110\xF3ng l\u1EC7nh", "\u0110i\u1EC1u ch\u1EC9nh s\u1ED1 l\u01B0\u1EE3ng / th\u1EDDi h\u1EA1n", "H\u1ED3 s\u01A1 k\u1EBF to\xE1n"]
+          ui_terms: ["+ T\u1EA1o l\u1EC7nh", "Ngu\u1ED3n g\u1ED1c l\u1EC7nh s\u1EA3n xu\u1EA5t", "Ch\u1ECDn m\xE3 KHSX", "L\xFD do ph\xE1t sinh", "Ph\xE1t h\xE0nh l\u1EC7nh theo k\u1EBF ho\u1EA1ch", "G\u1EEDi duy\u1EC7t l\u1EC7nh ngo\xE0i k\u1EBF ho\u1EA1ch", "Theo k\u1EBF ho\u1EA1ch (KHSX)", "Ngu\u1ED3n g\u1ED1c / M\xE3 KHSX", "Ngo\xE0i k\u1EBF ho\u1EA1ch", "G\u1EEDi duy\u1EC7t", "Duy\u1EC7t l\u1EC7nh", "\u0110\xF3ng l\u1EC7nh", "\u0110i\u1EC1u ch\u1EC9nh s\u1ED1 l\u01B0\u1EE3ng / th\u1EDDi h\u1EA1n", "H\u1ED3 s\u01A1 k\u1EBF to\xE1n"]
         }),
         G("HD-02-03", "lich-sx", "02", "L\u1ECBch s\u1EA3n xu\u1EA5t", {
           roles: MGR,
@@ -6216,17 +6303,21 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
       ];
       var ENRICH = {
         "ke-hoach": {
-          change: "V2.9: th\xEAm \xFD ngh\u0129a t\u1EEBng \xF4, v\xED d\u1EE5, l\u1ED7i th\u01B0\u1EDDng g\u1EB7p, b\u01B0\u1EDBc ti\u1EBFp theo",
+          gv: 3,
+          fv: "V2.9",
+          change: 'Li\xEAn k\u1EBFt k\u1EBF ho\u1EA1ch \u2192 l\u1EC7nh: n\xFAt "+ T\u1EA1o l\u1EC7nh s\u1EA3n xu\u1EA5t" tr\xEAn k\u1EBF ho\u1EA1ch \u0111\xE3 duy\u1EC7t, chia nh\u1ECF l\u1EC7nh theo s\u1ED1 c\xF2n l\u1EA1i',
           fields: [["M\u1EE5c \u0111\xEDch", "Kinh doanh / theo \u0111\u01A1n h\xE0ng / OEM / th\u1EED nghi\u1EC7m \u2014 quy\u1EBFt \u0111\u1ECBnh c\xE1ch t\xEDnh \u0111\u1EC1 xu\u1EA5t."], ["S\u1ED1 l\u01B0\u1EE3ng c\u1EA7n \u0111\xE1p \u1EE9ng (\xF4 tr\u1EAFng)", "S\u1ED1 kh\xE1ch c\u1EA7n ho\u1EB7c s\u1ED1 mu\u1ED1n c\xF3; ng\u01B0\u1EDDi l\u1EADp nh\u1EADp."], ["T\u1ED3n kh\u1EA3 d\u1EE5ng, \u0111ang s\u1EA3n xu\u1EA5t, \u0111\u1EC1 xu\u1EA5t (\xF4 x\xE1m)", "Ph\u1EA7n m\u1EC1m t\u1EF1 t\xEDnh, kh\xF4ng s\u1EEDa tay."], ["S\u1ED1 l\u01B0\u1EE3ng quy\u1EBFt \u0111\u1ECBnh (\xF4 v\xE0ng)", "S\u1ED1 s\u1EBD ph\xE1t h\xE0nh l\u1EC7nh; kh\xE1c \u0111\u1EC1 xu\u1EA5t ph\u1EA3i ghi l\xFD do."]],
           example: "\u0110\u1EA1i l\xFD c\u1EA7n 10.000 b\u1ED9 RS #6, t\u1ED3n kh\u1EA3 d\u1EE5ng 3.000, \u0111ang s\u1EA3n xu\u1EA5t \u0111\xFAng h\u1EA1n 2.000 \u2192 \u0111\u1EC1 xu\u1EA5t 5.000; quy\u1EBFt \u0111\u1ECBnh 5.000.",
-          errors: [["Kh\xF4ng ch\u1ECDn \u0111\u01B0\u1EE3c s\u1EA3n ph\u1EA9m", "S\u1EA3n ph\u1EA9m ch\u01B0a c\xF3 BOM \u0111\xE3 duy\u1EC7t \u2192 03 \u2192 \u0110\u1ECBnh m\u1EE9c s\u1EA3n ph\u1EA9m (BOM)."], ["B\xE1o b\u1EAFt ghi l\xFD do", "S\u1ED1 quy\u1EBFt \u0111\u1ECBnh kh\xE1c s\u1ED1 \u0111\u1EC1 xu\u1EA5t \u2014 ghi l\xFD do v\xE0o \xF4 ghi ch\xFA."]],
-          next: 'Sau khi duy\u1EC7t: b\u1EA5m "Ph\xE1t h\xE0nh l\u1EC7nh s\u1EA3n xu\u1EA5t", r\u1ED3i l\u1EADp Y\xEAu c\u1EA7u c\u1EA5p v\u1EADt t\u01B0.'
+          errors: [["Kh\xF4ng ch\u1ECDn \u0111\u01B0\u1EE3c s\u1EA3n ph\u1EA9m", "S\u1EA3n ph\u1EA9m ch\u01B0a c\xF3 BOM \u0111\xE3 duy\u1EC7t \u2192 03 \u2192 \u0110\u1ECBnh m\u1EE9c s\u1EA3n ph\u1EA9m (BOM)."], ["B\xE1o b\u1EAFt ghi l\xFD do", "S\u1ED1 quy\u1EBFt \u0111\u1ECBnh kh\xE1c s\u1ED1 \u0111\u1EC1 xu\u1EA5t \u2014 ghi l\xFD do v\xE0o \xF4 ghi ch\xFA."], ['Kh\xF4ng th\u1EA5y n\xFAt "+ T\u1EA1o l\u1EC7nh s\u1EA3n xu\u1EA5t"', "K\u1EBF ho\u1EA1ch ch\u01B0a \u0111\u01B0\u1EE3c duy\u1EC7t, ho\u1EB7c \u0111\xE3 l\xEAn l\u1EC7nh \u0111\u1EE7 s\u1ED1 quy\u1EBFt \u0111\u1ECBnh."]],
+          next: 'Sau khi duy\u1EC7t: b\u1EA5m "+ T\u1EA1o l\u1EC7nh s\u1EA3n xu\u1EA5t", r\u1ED3i l\u1EADp Y\xEAu c\u1EA7u c\u1EA5p v\u1EADt t\u01B0.'
         },
         "lenh-sx": {
-          change: "V2.9: th\xEAm \xFD ngh\u0129a t\u1EEBng \xF4, v\xED d\u1EE5, l\u1ED7i th\u01B0\u1EDDng g\u1EB7p, b\u01B0\u1EDBc ti\u1EBFp theo",
-          fields: [["S\u1EA3n ph\u1EA9m", "M\xE3 th\xE0nh ph\u1EA9m c\xF3 BOM \u0111\xE3 duy\u1EC7t."], ["S\u1ED1 l\u01B0\u1EE3ng k\u1EBF ho\u1EA1ch", "T\xEDnh theo \u0111\u01A1n v\u1ECB s\u1EA3n xu\u1EA5t (b\u1ED9 / c\xE1i / c\xE2y)."], ["Quy c\xE1ch \u0111\xF3ng g\xF3i", "L\u1EA5y m\u1EB7c \u0111\u1ECBnh theo SKU; quy\u1EBFt \u0111\u1ECBnh c\xE1ch \u0111\xF3ng h\u1ED9p v\xE0 nh\u1EADp kho."], ["H\u1EA1n ho\xE0n th\xE0nh", "D\xF9ng t\xEDnh ti\u1EBFn \u0111\u1ED9 v\xE0 c\u1EA3nh b\xE1o ch\u1EADm."]],
+          gv: 3,
+          fv: "V2.9",
+          change: 'B\u1EAFt bu\u1ED9c ch\u1ECDn ngu\u1ED3n g\u1ED1c l\u1EC7nh (theo k\u1EBF ho\u1EA1ch / ngo\xE0i k\u1EBF ho\u1EA1ch); b\u1ED9 l\u1ECDc v\xE0 c\u1ED9t "Ngu\u1ED3n g\u1ED1c / M\xE3 KHSX"',
+          fields: [["Ngu\u1ED3n g\u1ED1c l\u1EC7nh s\u1EA3n xu\u1EA5t", "Theo k\u1EBF ho\u1EA1ch s\u1EA3n xu\u1EA5t (\u0111\xE3 duy\u1EC7t) ho\u1EB7c Ph\xE1t sinh ngo\xE0i k\u1EBF ho\u1EA1ch \u2014 b\u1EAFt bu\u1ED9c ch\u1ECDn."], ["Ch\u1ECDn m\xE3 KHSX", "Ch\u1EC9 k\u1EBF ho\u1EA1ch \u0111\xE3 duy\u1EC7t c\xF2n s\u1ED1 l\u01B0\u1EE3ng ch\u01B0a l\xEAn l\u1EC7nh; ch\u1ECDn xong t\u1EF1 \u0111i\u1EC1n s\u1EA3n ph\u1EA9m v\xE0 s\u1ED1 c\xF2n l\u1EA1i."], ["L\xFD do ph\xE1t sinh", "B\u1EAFt bu\u1ED9c v\u1EDBi l\u1EC7nh ngo\xE0i k\u1EBF ho\u1EA1ch; Gi\xE1m \u0111\u1ED1c xem khi duy\u1EC7t."], ["S\u1EA3n ph\u1EA9m", "M\xE3 th\xE0nh ph\u1EA9m c\xF3 BOM \u0111\xE3 duy\u1EC7t."], ["S\u1ED1 l\u01B0\u1EE3ng k\u1EBF ho\u1EA1ch", "T\xEDnh theo \u0111\u01A1n v\u1ECB s\u1EA3n xu\u1EA5t (b\u1ED9 / c\xE1i / c\xE2y)."], ["Quy c\xE1ch \u0111\xF3ng g\xF3i", "L\u1EA5y m\u1EB7c \u0111\u1ECBnh theo SKU; quy\u1EBFt \u0111\u1ECBnh c\xE1ch \u0111\xF3ng h\u1ED9p v\xE0 nh\u1EADp kho."], ["H\u1EA1n ho\xE0n th\xE0nh", "D\xF9ng t\xEDnh ti\u1EBFn \u0111\u1ED9 v\xE0 c\u1EA3nh b\xE1o ch\u1EADm."]],
           example: "LSX 1.000 b\u1ED9 YG #8, h\u1ED9p 20 b\u1ED9 = 50 h\u1ED9p, h\u1EA1n 20/12.",
-          errors: [['"SKU ch\u01B0a c\xF3 BOM \u0111\u01B0\u1EE3c duy\u1EC7t"', "L\u1EADp v\xE0 duy\u1EC7t BOM tr\u01B0\u1EDBc."], ["Kh\xF4ng h\u1EE7y \u0111\u01B0\u1EE3c l\u1EC7nh", "L\u1EC7nh \u0111\xE3 giao v\u1EADt t\u01B0: tr\u1EA3 v\u1EADt t\u01B0, quy\u1EBFt to\xE1n r\u1ED3i \u0111\xF3ng l\u1EC7nh."], ["Kh\xF4ng \u0111\xF3ng \u0111\u01B0\u1EE3c l\u1EC7nh", "C\xF2n b\xE1n th\xE0nh ph\u1EA9m, b\u1ED9 ch\u1EDD \u0111\xF3ng h\u1ED9p, phi\u1EBFu \u0111\xF3ng h\u1ED9p ch\u1EDD nh\u1EADp ho\u1EB7c ch\u01B0a quy\u1EBFt to\xE1n v\u1EADt t\u01B0."]],
+          errors: [['"V\u01B0\u1EE3t s\u1ED1 c\xF2n l\u1EA1i c\u1EE7a k\u1EBF ho\u1EA1ch"', 'Gi\u1EA3m s\u1ED1 l\u01B0\u1EE3ng; ph\u1EA7n v\u01B0\u1EE3t l\u1EADp th\xEAm l\u1EC7nh "Ph\xE1t sinh ngo\xE0i k\u1EBF ho\u1EA1ch" c\xF3 l\xFD do.'], ['Kh\xF4ng th\u1EA5y k\u1EBF ho\u1EA1ch trong "Ch\u1ECDn m\xE3 KHSX"', "K\u1EBF ho\u1EA1ch ch\u01B0a duy\u1EC7t ho\u1EB7c \u0111\xE3 l\xEAn l\u1EC7nh \u0111\u1EE7 s\u1ED1."], ['"SKU ch\u01B0a c\xF3 BOM \u0111\u01B0\u1EE3c duy\u1EC7t"', "L\u1EADp v\xE0 duy\u1EC7t BOM tr\u01B0\u1EDBc."], ["Kh\xF4ng h\u1EE7y \u0111\u01B0\u1EE3c l\u1EC7nh", "L\u1EC7nh \u0111\xE3 giao v\u1EADt t\u01B0: tr\u1EA3 v\u1EADt t\u01B0, quy\u1EBFt to\xE1n r\u1ED3i \u0111\xF3ng l\u1EC7nh."], ["Kh\xF4ng \u0111\xF3ng \u0111\u01B0\u1EE3c l\u1EC7nh", "C\xF2n b\xE1n th\xE0nh ph\u1EA9m, b\u1ED9 ch\u1EDD \u0111\xF3ng h\u1ED9p, phi\u1EBFu \u0111\xF3ng h\u1ED9p ch\u1EDD nh\u1EADp ho\u1EB7c ch\u01B0a quy\u1EBFt to\xE1n v\u1EADt t\u01B0."]],
           next: "L\u1EC7nh duy\u1EC7t xong \u2192 Y\xEAu c\u1EA7u c\u1EA5p v\u1EADt t\u01B0."
         },
         "cap-vat-tu": {
@@ -6336,12 +6427,14 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
       var PROCESS_GUIDES = [
         Q("QT-SX-01", "san_xuat", "Quy tr\xECnh s\u1EA3n xu\u1EA5t t\u1EEB k\u1EBF ho\u1EA1ch \u0111\u1EBFn \u0111\xF3ng l\u1EC7nh", {
           route: "lenh-sx",
+          gv: 2,
+          change: 'B\u01B0\u1EDBc 3: l\u1EADp l\u1EC7nh t\u1EEB k\u1EBF ho\u1EA1ch \u0111\xE3 duy\u1EC7t b\u1EB1ng "+ T\u1EA1o l\u1EC7nh s\u1EA3n xu\u1EA5t"; l\u1EC7nh ngo\xE0i k\u1EBF ho\u1EA1ch ph\u1EA3i c\xF3 l\xFD do v\xE0 ch\u1EDD duy\u1EC7t',
           roles: [...MGR, "qc", "kho", "nhan_vien", "ke_toan"],
           purpose: "Th\u1EE9 t\u1EF1 l\xE0m vi\u1EC7c chu\u1EA9n cho m\u1ED7i l\u1EC7nh. M\u1ED9t l\u1EC7nh c\xF3 th\u1EC3 l\xE0m nhi\u1EC1u l\u1EA7n theo ca, l\xF4, \u0111\u1EE3t c\u1EA5p v\u1EADt t\u01B0, \u0111\u1EE3t nh\u1EADp kho, \u0111\u1EE3t giao h\xE0ng \u2014 m\u1ED7i l\u1EA7n l\xE0 m\u1ED9t ch\u1EE9ng t\u1EEB ri\xEAng, kh\xF4ng nh\u1EADp l\u1EA1i s\u1ED1 \u0111\xE3 c\xF3.",
           steps: [
             S("1. L\u1EADp k\u1EBF ho\u1EA1ch s\u1EA3n xu\u1EA5t (qu\u1EA3n l\xFD).", "ke-hoach"),
             S("2. Ph\xEA duy\u1EC7t k\u1EBF ho\u1EA1ch (gi\xE1m \u0111\u1ED1c).", "phe-duyet"),
-            S("3. Ph\xE1t h\xE0nh / l\u1EADp l\u1EC7nh s\u1EA3n xu\u1EA5t.", "lenh-sx"),
+            S('3. L\u1EADp l\u1EC7nh s\u1EA3n xu\u1EA5t: tr\xEAn k\u1EBF ho\u1EA1ch \u0111\xE3 duy\u1EC7t b\u1EA5m "+ T\u1EA1o l\u1EC7nh s\u1EA3n xu\u1EA5t" (c\xF3 th\u1EC3 chia nhi\u1EC1u l\u1EC7nh, kh\xF4ng v\u01B0\u1EE3t s\u1ED1 c\xF2n l\u1EA1i). L\u1EC7nh \u0111\u1ED9t xu\u1EA5t ch\u1ECDn "Ph\xE1t sinh ngo\xE0i k\u1EBF ho\u1EA1ch", ghi l\xFD do, ch\u1EDD Gi\xE1m \u0111\u1ED1c duy\u1EC7t.', "lenh-sx"),
             S("4. Y\xEAu c\u1EA7u c\u1EA5p v\u1EADt t\u01B0 theo l\u1EC7nh / c\xF4ng \u0111o\u1EA1n.", "cap-vat-tu"),
             S("5. B\xE0n giao v\u1EADt t\u01B0: kho giao, ng\u01B0\u1EDDi nh\u1EADn k\xFD nh\u1EADn s\u1ED1 th\u1EF1c nh\u1EADn.", "kho"),
             S("6. Ph\xE2n c\xF4ng nh\xE2n vi\xEAn theo c\xF4ng \u0111o\u1EA1n, m\xE1y, h\u1EA1n.", "phan-cong"),
@@ -6484,11 +6577,11 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
       for (const g of PROCESS_GUIDES) g.related = [...new Set(g.steps.map((x) => x.r))];
       var ROLE_GUIDES = {
         nhan_vien: { day: ['\u0110\u1EA7u ca: xem 02 \u2192 Ph\xE2n c\xF4ng s\u1EA3n xu\u1EA5t, b\u1EA5m "Nh\u1EADn vi\u1EC7c".', "K\xFD nh\u1EADn v\u1EADt t\u01B0 \u0111\u01B0\u1EE3c giao (04. Kho), ki\u1EC3m \u0111\xFAng s\u1ED1 th\u1EF1c nh\u1EADn."], shift: ["L\xE0m theo SOP / video c\u1EE7a c\xF4ng \u0111o\u1EA1n.", "B\xE1o l\u1ED7i ngay khi ph\xE1t hi\u1EC7n (G\u1EEDi b\xE1o l\u1ED7i)."], end: ["B\xE1o c\xE1o s\u1EA3n l\u01B0\u1EE3ng theo s\u1ED1 b\u1ED9 th\u1EF1c t\u1EBF; ghi v\u1EADt t\u01B0 c\xF2n gi\u1EEF / tr\u1EA3 l\u1EA1i.", 'H\xE0ng l\xE0m d\u1EDF: "L\xE0m ti\u1EBFp ca / ng\xE0y sau" ho\u1EB7c b\xE0n giao c\xF3 k\xFD nh\u1EADn.'], screens: ["phan-cong", "kho", "bao-cao-sl", "ban-thanh-pham", "san-luong", "thong-bao-thay-doi"] },
-        quan_ly_xuong: { day: ["Xem B\u1EA3ng \u0111i\u1EC1u h\xE0nh v\xE0 c\u1EA3nh b\xE1o c\u1EE7a nh\xF3m.", "Ki\u1EC3m tra l\u1EC7nh ch\u1EDD v\u1EADt t\u01B0, l\u1EADp y\xEAu c\u1EA7u c\u1EA5p v\u1EADt t\u01B0."], shift: ["Ph\xE2n c\xF4ng theo l\u1ECBch; nghi\u1EC7m thu b\xE1o c\xE1o s\u1EA3n l\u01B0\u1EE3ng.", "\u0110\xF3ng h\u1ED9p b\u1ED9 \u0111\u1EA1t QC; \u0111\u1EC1 ngh\u1ECB nh\u1EADp kho."], end: ["Duy\u1EC7t ti\u1EC1n c\xF4ng c\u1EE7a nh\xF3m.", "X\u1EED l\xFD ch\xEAnh l\u1EC7ch v\u1EADt t\u01B0 \u0111\xE3 gi\u1EA3i tr\xECnh."], screens: ["dieu-hanh", "lenh-sx", "cap-vat-tu", "phan-cong", "bao-cao-sl", "ban-thanh-pham", "nhap-tp", "san-luong"] },
+        quan_ly_xuong: { day: ["Xem B\u1EA3ng \u0111i\u1EC1u h\xE0nh v\xE0 c\u1EA3nh b\xE1o c\u1EE7a nh\xF3m.", 'K\u1EBF ho\u1EA1ch \u0111\xE3 duy\u1EC7t c\xF2n s\u1ED1 ch\u01B0a l\xEAn l\u1EC7nh: b\u1EA5m "+ T\u1EA1o l\u1EC7nh s\u1EA3n xu\u1EA5t" (chia nh\u1ECF theo ca / l\xF4 n\u1EBFu c\u1EA7n).', "Ki\u1EC3m tra l\u1EC7nh ch\u1EDD v\u1EADt t\u01B0, l\u1EADp y\xEAu c\u1EA7u c\u1EA5p v\u1EADt t\u01B0."], shift: ["Ph\xE2n c\xF4ng theo l\u1ECBch; nghi\u1EC7m thu b\xE1o c\xE1o s\u1EA3n l\u01B0\u1EE3ng.", "\u0110\xF3ng h\u1ED9p b\u1ED9 \u0111\u1EA1t QC; \u0111\u1EC1 ngh\u1ECB nh\u1EADp kho."], end: ["Duy\u1EC7t ti\u1EC1n c\xF4ng c\u1EE7a nh\xF3m.", "X\u1EED l\xFD ch\xEAnh l\u1EC7ch v\u1EADt t\u01B0 \u0111\xE3 gi\u1EA3i tr\xECnh."], screens: ["dieu-hanh", "lenh-sx", "cap-vat-tu", "phan-cong", "bao-cao-sl", "ban-thanh-pham", "nhap-tp", "san-luong"] },
         qc: { day: ["Xem b\xE1o c\xE1o ch\u1EDD nghi\u1EC7m thu."], shift: ["Nghi\u1EC7m thu theo quy chu\u1EA9n s\u1EA3n ph\u1EA9m hi\u1EC7n h\xE0nh; ghi l\u1ED7i s\u1EEDa \u0111\u01B0\u1EE3c / kh\xF4ng s\u1EEDa \u0111\u01B0\u1EE3c."], end: ["Ki\u1EC3m tra l\xF4 t\u1EA1m gi\u1EEF, b\u1ED9 ch\u1EDD \u0111\xF3ng h\u1ED9p qu\xE1 h\u1EA1n."], screens: ["bao-cao-sl", "ban-thanh-pham", "dm-quy-chuan", "tien-do"] },
         kho: { day: ["Xem y\xEAu c\u1EA7u c\u1EA5p v\u1EADt t\u01B0, phi\u1EBFu ch\u1EDD k\xFD."], shift: ["Giao v\u1EADt t\u01B0; k\xFD nh\u1EADn h\xE0ng mua theo s\u1ED1 th\u1EF1c nh\u1EADn; x\xE1c nh\u1EADn nh\u1EADp th\xE0nh ph\u1EA9m theo s\u1ED1 h\u1ED9p; xu\u1EA5t giao h\xE0ng."], end: ["X\u1EED l\xFD ch\xEAnh l\u1EC7ch giao nh\u1EADn; ki\u1EC3m tra t\u1ED3n t\u1ED1i thi\u1EC3u."], screens: ["cap-vat-tu", "kho", "nhap-tp", "dt-don-mua", "dt-giao-hang", "dm-nvl"] },
         ke_toan: { day: ["Xem c\xF4ng n\u1EE3 \u0111\u1EBFn h\u1EA1n."], shift: ["\u0110\u1ED1i chi\u1EBFu l\u1EC7nh, nh\u1EADp xu\u1EA5t t\u1ED3n; ghi thanh to\xE1n."], end: ["Cu\u1ED1i k\u1EF3: ph\xE2n b\u1ED5 chi ph\xED, xu\u1EA5t MISA, \u0111\u1ED1i chi\u1EBFu, kh\xF3a k\u1EF3."], screens: ["kt-lenh", "kt-nxt", "kt-chi-phi", "kt-do-dang", "kt-phan-bo", "kt-phai-thu", "kt-phai-tra", "kt-xuat-misa", "kt-doi-chieu-misa", "ky-ke-toan"] },
-        giam_doc: { day: ["Xem B\u1EA3ng \u0111i\u1EC1u h\xE0nh, c\u1EA3nh b\xE1o \u01B0u ti\xEAn cao."], shift: ["Duy\u1EC7t k\u1EBF ho\u1EA1ch, l\u1EC7nh, BOM, \u0111\u01A1n mua, \u0111\u01A1n gi\xE1, quy chu\u1EA9n."], end: ["Xem gi\xE1 th\xE0nh, c\xF4ng n\u1EE3."], screens: ["dieu-hanh", "phe-duyet", "ke-hoach", "san-pham", "dt-don-mua", "san-luong", "gia-thanh"] },
+        giam_doc: { day: ["Xem B\u1EA3ng \u0111i\u1EC1u h\xE0nh, c\u1EA3nh b\xE1o \u01B0u ti\xEAn cao."], shift: ["Duy\u1EC7t k\u1EBF ho\u1EA1ch, l\u1EC7nh, BOM, \u0111\u01A1n mua, \u0111\u01A1n gi\xE1, quy chu\u1EA9n.", 'L\u1EC7nh nh\xE3n cam "Ngo\xE0i k\u1EBF ho\u1EA1ch": xem l\xFD do ph\xE1t sinh tr\u01B0\u1EDBc khi duy\u1EC7t.'], end: ["Xem gi\xE1 th\xE0nh, c\xF4ng n\u1EE3."], screens: ["dieu-hanh", "phe-duyet", "ke-hoach", "san-pham", "dt-don-mua", "san-luong", "gia-thanh"] },
         mua_hang: { day: ["Xem \u0111\u1EC1 ngh\u1ECB mua \u0111\xE3 duy\u1EC7t."], shift: ["L\u1EADp \u0111\u01A1n mua; theo d\xF5i h\xE0ng v\u1EC1; l\u1EADp phi\u1EBFu nh\u1EADp theo \u0111\u01A1n mua."], end: ["\u0110\u1ED1i chi\u1EBFu c\xF4ng n\u1EE3 ph\u1EA3i tr\u1EA3 v\u1EDBi nh\xE0 cung c\u1EA5p."], screens: ["dt-ncc", "dt-de-nghi-mua", "dt-don-mua", "dt-cong-no"] },
         kinh_doanh: { day: ["Xem t\u1ED3n th\xE0nh ph\u1EA9m kh\u1EA3 d\u1EE5ng."], shift: ["L\u1EADp phi\u1EBFu giao h\xE0ng; ghi nghi\u1EC7m thu kh\xE1ch."], end: ["Theo d\xF5i ph\u1EA3i thu."], screens: ["dt-kh", "dt-giao-hang", "dt-cong-no", "kho"] },
         quan_tri: { day: ["X\u1EED l\xFD y\xEAu c\u1EA7u t\xE0i kho\u1EA3n."], shift: ["C\u1EA5p vai tr\xF2, ph\u1EA1m vi; c\u1EADp nh\u1EADt danh m\u1EE5c n\u1EC1n."], end: ["Xem nh\u1EADt k\xFD ki\u1EC3m so\xE1t."], screens: ["tai-khoan", "danh-muc", "nhat-ky", "huong-dan"] },
@@ -6569,6 +6662,23 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
           after: "Phi\u1EBFu nh\u1EADp ch\u1ECDn lo\u1EA1i: t\u1ED3n \u0111\u1EA7u k\u1EF3 / mua ngo\xE0i / NVL kh\xE1ch gia c\xF4ng / b\xE1n th\xE0nh ph\u1EA9m t\u1EF1 s\u1EA3n xu\u1EA5t / chuy\u1EC3n n\u1ED9i b\u1ED9 / kh\xE1c. T\u1ED3n \u0111\u1EA7u k\u1EF3 m\u1ED7i v\u1EADt t\u01B0 / kho ch\u1EC9 m\u1ED9t l\u1EA7n.",
           how: "04. Kho \u2192 L\u1EADp phi\u1EBFu kho \u2192 ch\u1ECDn Lo\u1EA1i nh\u1EADp kho; h\xE0ng t\u1EEB kho kinh doanh l\u1EADp \u1EDF 03 \u2192 Chuy\u1EC3n h\xE0ng kinh doanh sang nguy\xEAn v\u1EADt li\u1EC7u.",
           quiz: [{ q: "V\u1EEBa th\xEAm LUOI-06 v\xE0o danh m\u1EE5c nguy\xEAn v\u1EADt li\u1EC7u th\xEC t\u1ED3n kho l\xE0 bao nhi\xEAu?", options: ["B\u1EB1ng s\u1ED1 \u0111\xE3 khai b\xE1o", "0 \u2014 ph\u1EA3i l\u1EADp phi\u1EBFu nh\u1EADp v\xE0 ng\u01B0\u1EDDi nh\u1EADn k\xFD m\u1EDBi c\xF3 t\u1ED3n"], answer: 1 }]
+        },
+        {
+          code: "TB-V29-04",
+          title: "L\u1EC7nh s\u1EA3n xu\u1EA5t ph\u1EA3i ch\u1ECDn ngu\u1ED3n g\u1ED1c: theo k\u1EBF ho\u1EA1ch \u0111\xE3 duy\u1EC7t ho\u1EB7c ngo\xE0i k\u1EBF ho\u1EA1ch",
+          category: "quy_trinh",
+          important: 1,
+          guide: "HD-02-02",
+          route: "lenh-sx",
+          effective: "2026-12-14",
+          roles: ["giam_doc", "pho_giam_doc", "truong_phong", "quan_ly_xuong", "ke_toan"],
+          before: "L\u1EC7nh s\u1EA3n xu\u1EA5t l\u1EADp t\u1EF1 do, kh\xF4ng bi\u1EBFt l\u1EC7nh n\xE0o thu\u1ED9c k\u1EBF ho\u1EA1ch n\xE0o; k\u1EBF ho\u1EA1ch ch\u1EC9 ph\xE1t h\xE0nh m\u1ED9t l\u1EC7nh cho m\u1ED7i d\xF2ng.",
+          after: 'K\u1EBF ho\u1EA1ch \u0111\xE3 duy\u1EC7t c\xF3 n\xFAt "+ T\u1EA1o l\u1EC7nh s\u1EA3n xu\u1EA5t", \u0111i\u1EC1n s\u1EB5n m\xE3 KHSX, s\u1EA3n ph\u1EA9m v\xE0 s\u1ED1 c\xF2n l\u1EA1i; \u0111\u01B0\u1EE3c chia nhi\u1EC1u l\u1EC7nh nh\u01B0ng kh\xF4ng v\u01B0\u1EE3t s\u1ED1 quy\u1EBFt \u0111\u1ECBnh. L\u1EC7nh ngo\xE0i k\u1EBF ho\u1EA1ch ph\u1EA3i ghi l\xFD do v\xE0 ch\u1EDD Gi\xE1m \u0111\u1ED1c duy\u1EC7t. Danh s\xE1ch l\u1EC7nh c\xF3 c\u1ED9t "Ngu\u1ED3n g\u1ED1c / M\xE3 KHSX" v\xE0 b\u1ED9 l\u1ECDc "Theo k\u1EBF ho\u1EA1ch (KHSX)".',
+          how: 'M\u1EDF 02 \u2192 K\u1EBF ho\u1EA1ch s\u1EA3n xu\u1EA5t, \u1EDF k\u1EBF ho\u1EA1ch \u0111\xE3 duy\u1EC7t b\u1EA5m "+ T\u1EA1o l\u1EC7nh s\u1EA3n xu\u1EA5t"; ho\u1EB7c 02 \u2192 L\u1EC7nh s\u1EA3n xu\u1EA5t \u2192 "+ T\u1EA1o l\u1EC7nh" \u2192 ch\u1ECDn ngu\u1ED3n g\u1ED1c.',
+          quiz: [
+            { q: "K\u1EBF ho\u1EA1ch quy\u1EBFt \u0111\u1ECBnh 10.000 b\u1ED9, \u0111\xE3 l\xEAn l\u1EC7nh 7.000. L\u1EC7nh m\u1EDBi theo k\u1EBF ho\u1EA1ch t\u1ED1i \u0111a bao nhi\xEAu?", options: ["10.000", "3.000", "Kh\xF4ng gi\u1EDBi h\u1EA1n"], answer: 1 },
+            { q: "L\u1EC7nh \u0111\u01A1n g\u1EA5p kh\xF4ng c\xF3 trong k\u1EBF ho\u1EA1ch th\xEC l\xE0m th\u1EBF n\xE0o?", options: ["Ch\u1ECDn k\u1EBF ho\u1EA1ch b\u1EA5t k\u1EF3 c\xF2n s\u1ED1", 'Ch\u1ECDn "Ph\xE1t sinh ngo\xE0i k\u1EBF ho\u1EA1ch", ghi l\xFD do, ch\u1EDD Gi\xE1m \u0111\u1ED1c duy\u1EC7t', "S\u1EEDa s\u1ED1 k\u1EBF ho\u1EA1ch cho \u0111\u1EE7"], answer: 1 }
+          ]
         },
         {
           code: "TB-V29-03",
@@ -7208,6 +7318,11 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
             add("Cu\u1ED1i ca: b\xE1o c\xE1o s\u1EA3n l\u01B0\u1EE3ng theo s\u1ED1 b\u1ED9 th\u1EF1c t\u1EBF.", "bao-cao-sl");
           }
           if (roles.some((r) => ["quan_ly_xuong", "qc"].includes(r))) add("C\xF3 {n} b\xE1o c\xE1o s\u1EA3n l\u01B0\u1EE3ng ch\u1EDD nghi\u1EC7m thu.", "bao-cao-sl", n(`SELECT COUNT(*) c FROM production_reports WHERE status = 'cho_nghiem_thu' AND reported_by != ?`, uid));
+          if (roles.some((r) => ["quan_ly_xuong", "truong_phong"].includes(r))) add(
+            'C\xF3 {n} d\xF2ng k\u1EBF ho\u1EA1ch \u0111\xE3 duy\u1EC7t c\xF2n s\u1ED1 l\u01B0\u1EE3ng ch\u01B0a l\xEAn l\u1EC7nh \u2014 b\u1EA5m "+ T\u1EA1o l\u1EC7nh s\u1EA3n xu\u1EA5t".',
+            "ke-hoach",
+            db.prepare(`SELECT l.id, COALESCE(l.decided_qty, l.need_qty, 0) - COALESCE((SELECT SUM(plan_qty) FROM production_orders WHERE plan_line_id = l.id AND status != 'huy'), 0) rest FROM plan_lines l JOIN production_plans p ON p.id = l.plan_id WHERE p.status = 'da_duyet'`).all().filter((x) => x.rest > 0).length
+          );
           if (roles.includes("quan_ly_xuong")) {
             add("C\xF3 {n} l\u1EC7nh ch\u1EDD v\u1EADt t\u01B0 \u2014 l\u1EADp y\xEAu c\u1EA7u c\u1EA5p v\u1EADt t\u01B0.", "cap-vat-tu", n(`SELECT COUNT(*) c FROM production_orders WHERE status = 'cho_vat_tu'`));
             add("C\xF3 {n} d\xF2ng ti\u1EC1n c\xF4ng ch\u1EDD duy\u1EC7t.", "san-luong", n(`SELECT COUNT(*) c FROM labor_entries WHERE status = 'cho_duyet' AND user_id != ?`, uid));
@@ -7706,7 +7821,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
   var require_entry = __commonJS({
     "demo/entry.js"() {
       var { makeRes } = require_shims();
-      var STORE = "kf_demo_sqlite_v10";
+      var STORE = "kf_demo_sqlite_v11";
       var TOKEN = "kf_demo_token";
       var PASSWORD = "demo";
       var toB64 = (u8) => {

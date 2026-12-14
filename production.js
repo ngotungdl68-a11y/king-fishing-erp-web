@@ -43,7 +43,7 @@ function openPanel(title, build) {
 }
 
 // ---------- 02. Lệnh sản xuất ----------
-const of = { q: '', workshop: '', team: '', brand: '', priority: '', due: '', manager: '', type: '', tab: '', page: 1, pageSize: 20 };
+const of = { q: '', workshop: '', team: '', brand: '', priority: '', due: '', manager: '', type: '', plan: '', tab: '', page: 1, pageSize: 20 };
 const teamName = (o) => o.team_name || '';
 // Một địa điểm sản xuất (V2.4): không hiện mã xưởng, chỉ hiện nhóm sản xuất
 const SINGLE = () => !PMETA || PMETA.singleSite !== false;
@@ -57,13 +57,13 @@ const sel = new Set();
 const OPT_COLS = [['brand_name', 'Thương hiệu'], ['customer_name', 'Khách OEM'], ['contract_code', 'Mã hợp đồng'], ['machine_params', 'Máy / thông số'], ['sop_version', 'SOP / công đoạn'],
   ['defect', 'Số lỗi'], ['nvl', 'NVL'], ['wip', 'Bán thành phẩm'], ['priority_label', 'Ưu tiên'], ['created_at', 'Ngày lập']];
 // Cột mặc định có thể ẩn (trừ Mã lệnh, Trạng thái, Thao tác)
-const HIDEABLE = [['sku', 'Sản phẩm/SKU'], ['workshop', 'Nhóm sản xuất'], ['unit', 'ĐVT'], ['plan', 'Kế hoạch'], ['qc', 'Đạt QC'], ['imp', 'Đã nhập kho'], ['miss', 'Còn thiếu đạt QC'],
+const HIDEABLE = [['origin', 'Nguồn gốc / Mã KHSX'], ['sku', 'Sản phẩm/SKU'], ['workshop', 'Nhóm sản xuất'], ['unit', 'ĐVT'], ['plan', 'Kế hoạch'], ['qc', 'Đạt QC'], ['imp', 'Đã nhập kho'], ['miss', 'Còn thiếu đạt QC'],
   ['wait', 'Còn chờ nhập kho'], ['due', 'Hạn hoàn thành'], ['mgr', 'Phụ trách'], ['prog', 'Tiến độ']];
 
 async function pageOrders(root) {
   const m = await meta();
   of.pageSize = prefs.ordPageSize || of.pageSize;
-  const data = await api('/api/production/orders?' + new URLSearchParams(of));
+  const [data, links] = await Promise.all([api('/api/production/orders?' + new URLSearchParams(of)), api('/api/production/plan-links')]);
   const shown = new Set(prefs.ordCols || []);
   const re = () => render();
   const setF = (k) => (e) => { of[k] = e.target.value; of.page = 1; sel.clear(); re(); };
@@ -90,7 +90,8 @@ async function pageOrders(root) {
     h('label', {}, 'Hạn hoàn thành', s('due', [['', 'Tất cả'], ['qua_han', 'Quá hạn'], ['7_ngay', '7 ngày tới']])),
     h('label', {}, 'Phụ trách', s('manager', [['', 'Tất cả']].concat(m.managers.map(u => [u.id, u.full_name])))),
     h('label', {}, 'Loại', s('type', [['', 'Tất cả'], ['noi_bo', 'Nội bộ'], ['oem', 'OEM']])),
-    h('button', { class: 'btn', type: 'button', onclick: () => { Object.assign(of, { q: '', workshop: '', team: '', brand: '', priority: '', due: '', manager: '', type: '', tab: '', page: 1 }); sel.clear(); re(); } }, 'Xóa lọc'),
+    h('label', {}, 'Theo kế hoạch (KHSX)', s('plan', [['', 'Tất cả'], ['ngoai', 'Ngoài kế hoạch (Đột xuất)']].concat(links.plans.map(p => [p.id, `${p.code} - ${viPeriod(p.period)}`])))),
+    h('button', { class: 'btn', type: 'button', onclick: () => { Object.assign(of, { q: '', workshop: '', team: '', brand: '', priority: '', due: '', manager: '', type: '', plan: '', tab: '', page: 1 }); sel.clear(); re(); } }, 'Xóa lọc'),
     h('button', { class: 'btn', type: 'button', onclick: re }, 'Làm mới'),
     h('button', { class: 'btn', type: 'button', onclick: () => { const n = prompt('Tên bộ lọc:', 'Lọc lệnh ' + ((prefs.ordFilters || []).length + 1)); if (!n) return; prefs.ordFilters = (prefs.ordFilters || []).concat([{ name: n, f: { ...of, page: 1 } }]); savePrefs(); re(); } }, 'Lưu lọc'),
     canDo('export') ? h('button', { class: 'btn', type: 'button', onclick: async () => { try { const csv = await api('/api/production/orders/export.csv?' + new URLSearchParams(of)); const a = h('a', { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })), download: 'lenh-san-xuat.csv' }); document.body.append(a); a.click(); a.remove(); } catch (e) { toast(e.message, true); } } }, 'Xuất Excel (CSV)') : null,
@@ -98,13 +99,14 @@ async function pageOrders(root) {
 
   let colPanel = null;
   const hidden = new Set(prefs.ordHidden || []);
-  const cols = [['code', 'Mã lệnh'], ['sku', 'Sản phẩm / SKU'], ['workshop', 'Nhóm sản xuất'], ['unit', 'ĐVT'], ['plan', 'Kế hoạch'], ['qc', 'Đạt QC'], ['imp', 'Đã nhập kho'], ['miss', 'Còn thiếu đạt QC'],
+  const cols = [['code', 'Mã lệnh'], ['origin', 'Nguồn gốc / Mã KHSX'], ['sku', 'Sản phẩm / SKU'], ['workshop', 'Nhóm sản xuất'], ['unit', 'ĐVT'], ['plan', 'Kế hoạch'], ['qc', 'Đạt QC'], ['imp', 'Đã nhập kho'], ['miss', 'Còn thiếu đạt QC'],
     ['wait', 'Còn chờ nhập kho'], ['due', 'Hạn hoàn thành'], ['mgr', 'Phụ trách'], ['prog', 'Tiến độ (QC/KH)']].filter(c => !hidden.has(c[0]))
     .concat(OPT_COLS.filter(c => shown.has(c[0]))).concat([['status', 'Trạng thái'], ['act', 'Thao tác']]);
   const cell = (o, c) => {
     const td = (x, cls) => h('td', { class: cls || '', 'data-label': c[1] }, x);
     switch (c[0]) {
       case 'code': return td(h('a', { href: '#', onclick: (e) => { e.preventDefault(); orderPanel(o.id); } }, h('strong', {}, o.code)));
+      case 'origin': return td(originCell(o));
       case 'sku': return td(h('div', {}, o.sku_name, h('div', { class: 'muted small' }, o.sku_code + (o.order_type === 'oem' ? ' · OEM' : ''))), 'wrap');
       case 'workshop': return td(wsTeam(o));
       case 'act': return td(h('button', { class: 'btn', type: 'button', onclick: () => orderPanel(o.id) }, 'Xem / xử lý'));
@@ -158,38 +160,97 @@ async function pageOrders(root) {
     h('div', { class: 'scroll' }, table), data.items.length ? null : h('p', { class: 'empty' }, 'Không có lệnh trong phạm vi và bộ lọc hiện tại.'), pager);
   document.documentElement.style.setProperty('--rowpad', ['5px', '9px', '13px'][prefs.density]);
   put(root, toolbar, kpi, tabs, filters, card);
+  if (PREFILL.createOrder) { const p = PREFILL.createOrder; delete PREFILL.createOrder; createOrderPanel(p); }
 }
+// Nguồn gốc lệnh: mã KHSX (bấm xem kế hoạch) hoặc nhãn cảnh báo "Ngoài kế hoạch" kèm lý do
+function originCell(o) {
+  if (o.plan_code) return h('a', { href: '#', title: 'Xem kế hoạch ' + o.plan_code, onclick: (e) => { e.preventDefault(); planPanel(o.plan_id); } }, o.plan_code);
+  if (o.parent_code) return h('span', { class: 'pill p1', title: 'Lệnh bổ sung đã duyệt qua đề nghị điều chỉnh' }, 'Bổ sung ' + o.parent_code);
+  return h('span', {}, h('span', { class: 'pill off-plan', title: o.origin_reason || 'Lệnh tạo độc lập, không theo kế hoạch' }, 'Ngoài kế hoạch'), o.origin_reason ? h('div', { class: 'muted small' }, o.origin_reason) : null);
+}
+function planPanel(planId) {
+  openPanel('Kế hoạch sản xuất', async (body, close) => {
+    const p = (await api('/api/production/plans')).find(x => x.id === planId);
+    if (!p) return put(body, h('p', { class: 'empty' }, 'Không xem được kế hoạch này (ngoài phạm vi được cấp).'));
+    put(body, h('p', {}, h('b', {}, `${p.code} · Kỳ ${viPeriod(p.period)}`), ' ', h('span', { class: 'pill ' + (p.status === 'da_duyet' ? 'ok' : 'p1') }, { nhap: 'Nháp', cho_duyet: 'Chờ duyệt', da_duyet: 'Đã duyệt' }[p.status] || p.status), p.note ? h('div', { class: 'muted small' }, p.note) : null),
+      h('table', { class: 'mini' }, h('thead', {}, h('tr', {}, ['Sản phẩm / SKU', 'Nhóm', 'Quyết định', 'Đã lên lệnh', 'Còn lại', 'Lệnh', ''].map(x => h('th', { scope: 'col' }, x)))),
+        h('tbody', {}, p.lines.map(l => h('tr', {}, h('td', {}, `${l.sku_code} · ${l.sku_name}`), h('td', {}, l.team_name || '—'), h('td', { class: 'num' }, nf(l.decided_qty)), h('td', { class: 'num' }, nf(l.ordered_qty)),
+          h('td', { class: 'num' }, h('b', {}, nf(l.remaining_qty))), h('td', { class: 'small' }, l.order_code || '—'),
+          h('td', {}, p.status === 'da_duyet' && l.remaining_qty > 0 && canDo('submit') ? h('button', { class: 'btn create', type: 'button', onclick: () => { close(); createOrderPanel({ plan_line_id: l.id }); } }, '+ Tạo lệnh sản xuất') : ''))))),
+      h('div', { style: 'margin-top:10px' }, h('a', { class: 'btn', href: '#/ke-hoach', onclick: close }, 'Mở màn hình Kế hoạch sản xuất')));
+  });
+}
+// Từ màn hình Kế hoạch: chuyển sang Lệnh sản xuất và mở sẵn form "+ Tạo lệnh" theo kế hoạch
+function goCreateOrder(prefill) { PREFILL.createOrder = prefill; if (route() === 'lenh-sx') render(); else location.hash = '#/lenh-sx'; }
 
 async function createOrderPanel(prefill = {}) {
-  const m = await meta(), ws = await api('/api/workshops');
+  const [m, ws, links] = await Promise.all([meta(), api('/api/workshops'), api('/api/production/plan-links')]);
   openPanel('Tạo lệnh sản xuất', (body, close) => {
-    // Chọn nhóm sản xuất trước; chỉ hiện SKU cùng quy trình với nhóm (máy chủ kiểm tra lại)
+    const lines = links.lines.filter(l => !prefill.plan_id || l.plan_id === prefill.plan_id);
+    const startLine = lines.find(l => String(l.id) === String(prefill.plan_line_id)) || (prefill.plan_id ? lines[0] : null);
+    // 1. Nguồn gốc lệnh (bắt buộc chọn)
+    const originSel = select('origin', [['', '— Chọn nguồn gốc lệnh —'], ['ke_hoach', 'Theo kế hoạch sản xuất'], ['ngoai_ke_hoach', 'Phát sinh ngoài kế hoạch']], startLine ? 'ke_hoach' : null, { required: true });
+    const lineSel = select('plan_line_id', [['', lines.length ? '— Chọn mã KHSX —' : 'Không có kế hoạch đã duyệt còn số lượng chưa lên lệnh']].concat(lines.map(l => [l.id, `${l.plan_code} · ${l.sku_code} · ${l.team_name || ''} · còn ${nf(l.remaining_qty)} ${l.unit}`])), startLine ? startLine.id : null);
+    const reason = h('input', { name: 'origin_reason', placeholder: 'VD: Đơn gấp khách VIP, Bù hàng lỗi QC…' });
+    const planInfo = h('div', { class: 'muted small', style: 'grid-column:1/-1' });
+    // 2. Thông tin lệnh
     const grpSel = select('team_id', groupOpts(m, t => !t.parent_id), state.me.teamId || (groupsOnly(m)[0] || {}).id);
     const skuSel = h('select', { name: 'sku_id', required: true });
-    const fillSku = () => { const g = m.teams.find(t => String(t.id) === grpSel.value); skuSel.replaceChildren(...m.skus.filter(k => k.bom_id && (!g || k.product_group === g.product_group)).map(k => h('option', { value: k.id, selected: String(k.id) === String(prefill.sku_id) }, `${k.code} · ${k.name}`))); };
-    grpSel.addEventListener('change', fillSku); fillSku();
+    const fillSku = (want) => { const g = m.teams.find(t => String(t.id) === grpSel.value); skuSel.replaceChildren(...m.skus.filter(k => k.bom_id && (!g || k.product_group === g.product_group || String(k.id) === String(want))).map(k => h('option', { value: k.id, selected: String(k.id) === String(want ?? prefill.sku_id) }, `${k.code} · ${k.name}`))); };
+    grpSel.addEventListener('change', () => fillSku());
+    const qty = h('input', { name: 'plan_qty', type: 'number', min: 1, required: true, value: prefill.plan_qty || '' });
+    const due = h('input', { name: 'due_date', type: 'date', required: true }), start = h('input', { name: 'start_date', type: 'date' });
+    const typeSel = select('order_type', [['noi_bo', 'Nội bộ'], ['oem', 'OEM']]), custSel = select('customer_id', [['', '— Không —']].concat(m.customers.map(c => [c.id, c.name])));
+    const mgrSel = select('manager_id', [['', '— Tôi —']].concat(m.managers.map(u => [u.id, u.full_name])));
+    const submit = h('button', { class: 'btn create', type: 'submit' }, 'Lưu lệnh');
+    const planBox = field('Chọn mã KHSX', lineSel), reasonBox = h('label', { style: 'grid-column:1/-1' }, 'Lý do phát sinh *', reason);
+    const sync = () => {
+      const o = originSel.value, l = links.lines.find(x => String(x.id) === lineSel.value);
+      planBox.hidden = o !== 'ke_hoach'; reasonBox.hidden = o !== 'ngoai_ke_hoach'; reason.required = o === 'ngoai_ke_hoach'; lineSel.required = o === 'ke_hoach';
+      const lock = o === 'ke_hoach' && !!l;
+      [grpSel, skuSel, typeSel, custSel].forEach(x => { x.disabled = lock; });
+      qty.removeAttribute('max');
+      if (lock) {
+        if (l.team_id) grpSel.value = l.team_id; fillSku(l.sku_id);
+        if (!qty.dataset.line || qty.dataset.line !== String(l.id)) { qty.value = l.remaining_qty; qty.dataset.line = l.id; if (l.due_date) due.value = l.due_date; if (l.start_date) start.value = l.start_date; if (l.manager_id) mgrSel.value = l.manager_id; }
+        qty.max = l.remaining_qty; typeSel.value = l.purpose === 'oem' ? 'oem' : 'noi_bo'; if (l.customer_id) custSel.value = l.customer_id;
+        put(planInfo, `Kế hoạch ${l.plan_code} (kỳ ${viPeriod(l.period)}): quyết định ${nf(l.decided_qty)} · đã lên lệnh ${nf(l.ordered_qty)} · còn lại ${nf(l.remaining_qty)} ${l.unit}. Có thể giảm số lượng để chia nhỏ lệnh; không vượt số còn lại.`);
+      } else put(planInfo, o === 'ngoai_ke_hoach' ? 'Lệnh ngoài kế hoạch chuyển sang "Chờ duyệt" — Giám đốc duyệt trước khi chạy.' : '');
+      submit.textContent = o === 'ke_hoach' ? 'Phát hành lệnh theo kế hoạch' : o === 'ngoai_ke_hoach' ? 'Gửi duyệt lệnh ngoài kế hoạch' : 'Lưu lệnh';
+      checkQty();
+    };
+    const qtyWarn = h('div', { class: 'risk nguy_co', hidden: true, style: 'grid-column:1/-1' });
+    const checkQty = () => { const l = originSel.value === 'ke_hoach' && links.lines.find(x => String(x.id) === lineSel.value); const over = l && Number(qty.value) > l.remaining_qty;
+      qtyWarn.hidden = !over; if (over) qtyWarn.textContent = `Vượt số còn lại của kế hoạch (${nf(l.remaining_qty)}). Giảm số lượng, hoặc lập thêm lệnh "Phát sinh ngoài kế hoạch" cho phần vượt.`; submit.disabled = !!over; };
+    originSel.addEventListener('change', sync); lineSel.addEventListener('change', () => { delete qty.dataset.line; sync(); }); qty.addEventListener('input', checkQty);
+    fillSku();
     const f = h('form', { class: 'form-grid' },
+      fieldH('Nguồn gốc lệnh sản xuất *', originSel, 'Theo kế hoạch đã duyệt, hoặc phát sinh ngoài kế hoạch (cần lý do và Giám đốc duyệt)'),
+      planBox, reasonBox, planInfo,
       field('Nhóm sản xuất', grpSel),
       field('SKU (thuộc nhóm, có BOM đã duyệt)', skuSel),
       SINGLE() ? h('input', { type: 'hidden', name: 'workshop_id', value: ws[0] ? ws[0].id : '' }) : field('Xưởng / địa điểm', select('workshop_id', ws.map(w => [w.id, `${w.code} · ${w.name}`]))),
-      field('Số lượng kế hoạch', h('input', { name: 'plan_qty', type: 'number', min: 1, required: true, value: prefill.plan_qty || '' })),
-      field('Ngày bắt đầu', h('input', { name: 'start_date', type: 'date' })),
-      field('Hạn hoàn thành', h('input', { name: 'due_date', type: 'date', required: true })),
+      field('Số lượng kế hoạch', qty), qtyWarn,
+      field('Ngày bắt đầu', start),
+      field('Hạn hoàn thành', due),
       field('Ưu tiên', select('priority', [[2, 'Cao'], [1, 'Khẩn'], [3, 'Bình thường']])),
-      field('Người phụ trách', select('manager_id', [['', '— Tôi —']].concat(m.managers.map(u => [u.id, u.full_name])))),
-      field('Loại sản xuất', select('order_type', [['noi_bo', 'Nội bộ'], ['oem', 'OEM']])),
-      field('Khách OEM', select('customer_id', [['', '— Không —']].concat(m.customers.map(c => [c.id, c.name])))),
+      field('Người phụ trách', mgrSel),
+      field('Loại sản xuất', typeSel),
+      field('Khách OEM', custSel),
       field('Mã hợp đồng', h('input', { name: 'contract_code' })),
       field('Phiên bản SOP / quy trình', h('input', { name: 'sop_version', placeholder: 'VD: SOP-PHAO-v2' })),
       field('Máy / thông số máy', h('input', { name: 'machine_params', placeholder: 'VD: Máy sơn MS-01, 2 lớp' })),
       field('Ghi chú', h('input', { name: 'note' })),
-      h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn create', type: 'submit' }, 'Lưu lệnh nháp')));
+      h('div', { style: 'display:flex;align-items:flex-end' }, submit));
+    sync();
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const r = await tx(f.querySelector('button[type=submit]'), '/api/production/orders', Object.fromEntries(new FormData(f)), (r) => 'Đã tạo ' + r.code);
+      const b = Object.fromEntries(new FormData(f));
+      [grpSel, skuSel, typeSel, custSel].forEach(x => { b[x.name] = x.value; }); // ô bị khóa theo kế hoạch vẫn gửi giá trị
+      const r = await tx(submit, '/api/production/orders', b, (r) => r.status === 'cho_duyet' ? `Đã tạo ${r.code} — chờ Giám đốc duyệt` : `Đã phát hành ${r.code} theo kế hoạch${r.remaining > 0 ? `, kế hoạch còn ${nf(r.remaining)}` : ''}`);
       if (r) { close(); render(); orderPanel(r.id); }
     });
-    put(body, h('p', { class: 'muted small', style: 'margin:0' }, 'Lệnh dùng phiên bản BOM đã duyệt mới nhất của SKU. Lệnh nháp cần gửi duyệt; người duyệt phải khác người lập.'), f);
+    put(body, h('p', { class: 'muted small', style: 'margin:0' }, 'Lệnh theo kế hoạch đã duyệt được phát hành ngay (chờ cấp vật tư). Lệnh ngoài kế hoạch phải ghi lý do và chờ Giám đốc duyệt; người duyệt khác người lập. Lệnh dùng BOM đã duyệt mới nhất của SKU.'), f);
   });
 }
 
@@ -393,13 +454,16 @@ async function pagePlans(root) {
           h('div', { class: 'actions' },
             p.status === 'nhap' && canDo('submit') ? h('button', { class: 'btn', type: 'button', onclick: doPlan(p, 'submit') }, 'Gửi duyệt') : null,
             approving ? [h('button', { class: 'btn primary', type: 'button', onclick: approve }, 'Duyệt số quyết định'), h('button', { class: 'btn danger', type: 'button', onclick: doPlan(p, 'reject') }, 'Từ chối')] : null,
-            p.status === 'da_duyet' && canDo('submit') && p.lines.some(l => !l.order_code && l.decided_qty > 0) ? h('button', { class: 'btn create', type: 'button', onclick: doPlan(p, 'generate') }, 'Phát hành lệnh sản xuất') : null)),
+            p.status === 'da_duyet' && canDo('submit') && p.lines.some(l => l.remaining_qty > 0) ? [h('button', { class: 'btn create', type: 'button', onclick: () => goCreateOrder({ plan_id: p.id, plan_line_id: (p.lines.find(l => l.remaining_qty > 0) || {}).id }) }, '+ Tạo lệnh sản xuất'),
+              h('button', { class: 'btn', type: 'button', title: 'Lập một lệnh cho toàn bộ số còn lại của từng dòng', onclick: doPlan(p, 'generate') }, 'Phát hành lệnh cho toàn bộ số còn lại')] : null)),
         h('div', { class: 'scroll' }, h('table', { class: 'cards plan-table' }, h('thead', {}, h('tr', {}, head.map((x, i) => h('th', { scope: 'col', class: i === 3 ? 'c-in' : [4, 5, 6].includes(i) ? 'c-auto' : i === 7 ? 'c-dec' : '' }, x)))),
           h('tbody', {}, p.lines.map(l => {
             const dec = approving ? (decInputs[l.id] = h('input', { type: 'number', min: 0, value: l.decided_qty, style: 'width:110px;height:30px', 'aria-label': 'Số quyết định' })) : h('strong', {}, nf(l.decided_qty));
             return h('tr', {}, [l.team_name || '—', `${l.sku_code} · ${l.sku_name}`, l.purpose_label, `${nf(l.purpose === 'thu_nghiem' ? (l.demand_qty || l.decided_qty) : l.demand_qty)} ${l.unit}`, ...(l.purpose === 'thu_nghiem' ? ['—', '—', '—'] : [nf(l.available_qty), nf(l.wip_qty), nf(l.need_qty)]),
-              h('div', {}, dec, l.decision_note ? h('div', { class: 'muted small' }, l.decision_note) : null), dmy(l.due_date), l.manager_name || '—', l.order_code || '—',
-              canDo('submit') && !l.order_code ? h('button', { class: 'btn', type: 'button', onclick: () => adjustPanel('plan_line', l.id, `${p.code} · ${l.sku_code}`) }, 'Điều chỉnh') : '']
+              h('div', {}, dec, l.decision_note ? h('div', { class: 'muted small' }, l.decision_note) : null), dmy(l.due_date), l.manager_name || '—',
+              h('div', {}, l.order_code || '—', p.status === 'da_duyet' ? h('div', { class: 'muted small' }, `Đã lên lệnh ${nf(l.ordered_qty)} · còn ${nf(l.remaining_qty)}`) : null),
+              h('div', { style: 'display:flex;gap:4px;flex-wrap:wrap' }, p.status === 'da_duyet' && l.remaining_qty > 0 && canDo('submit') ? h('button', { class: 'btn create', type: 'button', onclick: () => goCreateOrder({ plan_id: p.id, plan_line_id: l.id }) }, '+ Tạo lệnh sản xuất') : null,
+                canDo('submit') && !l.order_code ? h('button', { class: 'btn', type: 'button', onclick: () => adjustPanel('plan_line', l.id, `${p.code} · ${l.sku_code}`) }, 'Điều chỉnh') : null)]
               .map((c, i) => h('td', { 'data-label': head[i], class: ([3, 4, 5, 6, 7].includes(i) ? 'num ' : '') + (i === 3 ? 'c-in' : [4, 5, 6].includes(i) ? 'c-auto' : i === 7 ? 'c-dec' : '') }, c)));
           })))));
     }) : h('section', { class: 'card' }, h('p', { class: 'empty' }, 'Chưa có kế hoạch.')));

@@ -274,3 +274,5 @@ label.fh .fhint { color: var(--muted, #6b7280); font-size: 12.5px; line-height: 
 .prechecks .precheck .small { flex-basis: 100%; }
 .precheck.bat_buoc { color: var(--danger-ink, #8a1c1c); }
 .onb-list li { margin: 6px 0; }
+/* Liên kết KHSX → LSX: nhãn lệnh ngoài kế hoạch (cam) */
+.pill.off-plan { background: #fff1e0; color: #a14b00; border: 1px solid #f3b36b; font-weight: 600; }
