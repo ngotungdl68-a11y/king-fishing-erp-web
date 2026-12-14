@@ -108,7 +108,13 @@ const MENU = [
   { label: '04. Kho & Vật tư sản xuất', desc: 'Nhập, xuất, tồn vật tư và hàng', icon: I.box, route: 'kho' },
   { label: '05. Chất lượng & Hao hụt', desc: 'Kiểm tra QC, hàng lỗi và hao hụt', icon: I.shield, route: 'qc' },
   { label: '06. Kỹ thuật & Máy móc', desc: 'Quy trình, SOP và bảo trì máy móc', icon: I.gear, route: 'may-moc' },
-  { label: '07. Nhân sự & Đào tạo', desc: 'Nhân viên, kỹ năng và đào tạo', icon: I.users, route: 'giao-viec' },
+  // V2.9: hướng dẫn sử dụng, thông báo thay đổi, tài liệu đào tạo
+  { label: '07. Nhân sự & Đào tạo', desc: 'Nhân viên, hướng dẫn, đào tạo', icon: I.users, subs: [
+    ['Nhân viên & giao việc', 'giao-viec', 'Nhận và ký nhận nhiệm vụ'],
+    ['Trung tâm hướng dẫn', 'huong-dan', 'Tra cứu hướng dẫn mọi màn hình'],
+    ['Hướng dẫn theo vị trí', 'huong-dan-vi-tri', 'Việc hằng ngày, checklist của từng vị trí'],
+    ['Thông báo thay đổi', 'thong-bao-thay-doi', 'Xác nhận đã đọc, kiểm tra hiểu quy trình'],
+    ['Tài liệu đào tạo', 'dao-tao', 'In tài liệu theo vị trí']] },
   { label: '08. Sản lượng & Tiền công', desc: 'Sản lượng nghiệm thu và tiền công', icon: I.bar, route: 'san-luong' },
   { label: '09. Đối tác & Gia công', desc: 'Nhà cung cấp, khách hàng, mua bán, OEM', icon: I.tag, subs: [
     ['Nhà cung cấp', 'dt-ncc', 'Danh mục và công nợ phải trả'],
@@ -137,7 +143,7 @@ const MENU = [
     ['Nhật ký kiểm soát', 'nhat-ky', 'Lịch sử thao tác, không sửa được']] }
 ];
 const TITLES = { 'kho': 'Kho & Vật tư sản xuất', 'danh-muc': 'Danh mục nền', 'tai-khoan': 'Tài khoản & phân quyền', 'doi-mat-khau': 'Đổi mật khẩu', 'canh-bao': 'Cảnh báo & nhắc việc', 'phe-duyet': 'Phê duyệt chờ xử lý', 'uy-quyen': 'Ủy quyền phê duyệt', 'nhat-ky': 'Nhật ký kiểm soát',
-  'ban-thanh-pham': 'Quản lý bán thành phẩm', 'giao-viec': 'Nhân sự & Đào tạo', 'san-luong': 'Sản lượng & Tiền công', 'ky-ke-toan': 'Khóa kỳ dữ liệu', 'san-pham': 'Định mức sản phẩm (BOM)', 'gia-thanh': 'Giá thành theo lệnh sản xuất', 'bao-loi': 'Báo lỗi QC' };
+  'ban-thanh-pham': 'Quản lý bán thành phẩm', 'san-luong': 'Sản lượng & Tiền công', 'ky-ke-toan': 'Khóa kỳ dữ liệu', 'giao-viec': 'Nhân viên & giao việc', 'san-pham': 'Định mức sản phẩm (BOM)', 'gia-thanh': 'Giá thành theo lệnh sản xuất', 'bao-loi': 'Báo lỗi QC' };
 
 // Thanh thao tác dưới cùng trên điện thoại, theo vai trò (V2.1 mục 10, V2.2 mục 7)
 const BOTTOM = {
@@ -398,6 +404,7 @@ const PAGES = { 'ke-hoach': pagePlans, 'lenh-sx': pageOrders, 'lich-sx': pageSch
   'dm-nvl': pageNvl, 'dm-btp': pageBtp, 'dm-tp': pageFinished, 'dm-quy-cach': pagePackSpecsAll, 'dm-quy-chuan': pageStandards, 'dm-spm': pageNpd,
   'dt-ncc': pageSuppliers, 'dt-kh': pageCustomers, 'dt-de-nghi-mua': pagePurchaseRequests, 'dt-don-mua': pagePurchaseOrders, 'dt-giao-hang': pageDeliveries, 'dt-cong-no': pageDebtsAll,
   'gia-thanh': pageCosts, 'kt-lenh': pageOrderCheck, 'kt-nxt': pageStockLedger, 'kt-chi-phi': pageCosts, 'kt-do-dang': pageWipCost, 'kt-phan-bo': pagePools,
+  'huong-dan': pageGuideCenter, 'huong-dan-vi-tri': pageRoleGuides, 'thong-bao-thay-doi': pageNotices, 'dao-tao': pageTraining,
   'kt-phai-thu': pageReceivable, 'kt-phai-tra': pagePayable, 'kt-doi-chieu-misa': pageMisaRecon, 'kt-xuat-misa': pageMisaExport };
 
 async function render() {
@@ -408,6 +415,7 @@ async function render() {
   const parent = MENU.find(m => (m.subs || []).some(s => s[1] === r));
   $('#crumb').textContent = parent ? parent.label + ' / ' + label : label;
   renderMenu();
+  if (typeof refreshNoticeBadge === 'function') refreshNoticeBadge();
   try { await (PAGES[r] ? PAGES[r](root) : pageSoon(root, label)); }
   catch (e) { if (e.status !== 401) root.replaceChildren(h('section', { class: 'card' }, h('p', { class: 'empty' }, e.message))); }
 }
@@ -432,6 +440,7 @@ $('#loginForm').addEventListener('submit', async (e) => {
 });
 $('#roleSelect').addEventListener('change', (e) => { state.role = e.target.value; localStorage.setItem('kf_role', state.role); af.workshop = ''; boot(); });
 $('#toggleSide').addEventListener('click', () => { prefs.collapsed = !prefs.collapsed; savePrefs(); renderMenu(); });
+$('#helpBtn').addEventListener('click', () => openScreenGuide()); // V2.9: hướng dẫn tại màn hình
 $('#logout').addEventListener('click', async () => { try { await api('/api/logout', { method: 'POST' }); } catch {} localStorage.removeItem('kf_role'); showLogin(); });
 window.addEventListener('hashchange', () => { $('#shell').classList.remove('drawer'); render(); });
 $('#menuBtn').addEventListener('click', () => $('#shell').classList.toggle('drawer'));

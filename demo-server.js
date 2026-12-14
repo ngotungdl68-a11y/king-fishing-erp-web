@@ -577,6 +577,15 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
   CREATE TABLE IF NOT EXISTS cost_allocations (id INTEGER PRIMARY KEY, pool_id INTEGER NOT NULL REFERENCES cost_pools(id), order_id INTEGER NOT NULL, basis_value REAL NOT NULL, amount REAL NOT NULL, UNIQUE (pool_id, order_id));
   CREATE TABLE IF NOT EXISTS misa_map (id INTEGER PRIMARY KEY, object_type TEXT NOT NULL, local_code TEXT NOT NULL, misa_code TEXT NOT NULL, note TEXT, updated_by INTEGER, updated_at TEXT, UNIQUE (object_type, local_code));
   CREATE TABLE IF NOT EXISTS misa_batches (id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, doc_type TEXT NOT NULL, period TEXT NOT NULL, doc_count INTEGER NOT NULL, created_by INTEGER NOT NULL, created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS guides (id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, route TEXT NOT NULL, module TEXT NOT NULL, title TEXT NOT NULL, current_version_id INTEGER, created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS guide_versions (id INTEGER PRIMARY KEY, guide_id INTEGER NOT NULL REFERENCES guides(id), version INTEGER NOT NULL, function_version TEXT, content_json TEXT NOT NULL, change_note TEXT NOT NULL,
+    roles_json TEXT NOT NULL, video_url TEXT, video_status TEXT NOT NULL DEFAULT 'chua_co' CHECK (video_status IN ('chua_co','hien_hanh','can_cap_nhat')),
+    status TEXT NOT NULL DEFAULT 'hieu_luc' CHECK (status IN ('hieu_luc','luu_tru')), source TEXT NOT NULL DEFAULT 'nguoi_dung', updated_by INTEGER, updated_by_name TEXT NOT NULL,
+    reviewed_by INTEGER, reviewed_at TEXT, created_at TEXT NOT NULL, UNIQUE (guide_id, version));
+  CREATE TABLE IF NOT EXISTS change_notices (id INTEGER PRIMARY KEY, code TEXT UNIQUE NOT NULL, title TEXT NOT NULL, category TEXT NOT NULL, important INTEGER NOT NULL DEFAULT 0, guide_code TEXT, route TEXT,
+    effective_date TEXT NOT NULL, roles_json TEXT NOT NULL, before_text TEXT NOT NULL, after_text TEXT NOT NULL, how_text TEXT NOT NULL, quiz_json TEXT, created_by INTEGER, created_by_name TEXT NOT NULL, created_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS notice_acks (id INTEGER PRIMARY KEY, notice_id INTEGER NOT NULL REFERENCES change_notices(id), user_id INTEGER NOT NULL, read_at TEXT, quiz_score REAL, quiz_passed_at TEXT, quiz_attempts INTEGER NOT NULL DEFAULT 0,
+    retrain_required INTEGER NOT NULL DEFAULT 0, retrain_by INTEGER, retrain_note TEXT, retrain_at TEXT, UNIQUE (notice_id, user_id));
   CREATE TABLE IF NOT EXISTS misa_docs (id INTEGER PRIMARY KEY, doc_type TEXT NOT NULL, doc_code TEXT NOT NULL, period TEXT NOT NULL, batch_id INTEGER,
     status TEXT NOT NULL DEFAULT 'da_chuyen' CHECK (status IN ('da_chuyen','da_doi_chieu','chenh_lech')), amount REAL, note TEXT, updated_by INTEGER, updated_at TEXT, UNIQUE (doc_type, doc_code));
   `);
@@ -5581,6 +5590,961 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
     }
   });
 
+  // src/guides-content.js
+  var require_guides_content = __commonJS({
+    "src/guides-content.js"(exports, module) {
+      "use strict";
+      var ROLE_LABEL = {
+        nhan_vien: "Nh\xE2n vi\xEAn s\u1EA3n xu\u1EA5t",
+        quan_ly_xuong: "Qu\u1EA3n l\xFD x\u01B0\u1EDFng / tr\u01B0\u1EDFng nh\xF3m",
+        qc: "Nh\xE2n vi\xEAn QC",
+        kho: "Th\u1EE7 kho",
+        ke_toan: "K\u1EBF to\xE1n",
+        giam_doc: "Gi\xE1m \u0111\u1ED1c",
+        mua_hang: "Mua h\xE0ng",
+        kinh_doanh: "Kinh doanh",
+        quan_tri: "Qu\u1EA3n tr\u1ECB h\u1EC7 th\u1ED1ng",
+        ky_thuat: "K\u1EF9 thu\u1EADt",
+        truong_phong: "Tr\u01B0\u1EDFng b\u1ED9 ph\u1EADn",
+        pho_giam_doc: "Ph\xF3 gi\xE1m \u0111\u1ED1c"
+      };
+      var ALL = Object.keys(ROLE_LABEL);
+      var MGR = ["quan_ly_xuong", "giam_doc", "truong_phong"];
+      var MODULE_VERSION = { "01": "V2.6", "02": "V2.7", "03": "V2.8", "04": "V2.8", "05": "V2.3", "06": "\u2014", "07": "V2.9", "08": "V2.7", "09": "V2.8", "10": "V2.8", "11": "V2.8", "12": "V2.4" };
+      var MODULE_NAME = {
+        "01": "01. T\u1ED5ng quan",
+        "02": "02. K\u1EBF ho\u1EA1ch & S\u1EA3n xu\u1EA5t",
+        "03": "03. Danh m\u1EE5c s\u1EA3n xu\u1EA5t",
+        "04": "04. Kho & V\u1EADt t\u01B0 s\u1EA3n xu\u1EA5t",
+        "05": "05. Ch\u1EA5t l\u01B0\u1EE3ng & Hao h\u1EE5t",
+        "06": "06. K\u1EF9 thu\u1EADt & M\xE1y m\xF3c",
+        "07": "07. Nh\xE2n s\u1EF1 & \u0110\xE0o t\u1EA1o",
+        "08": "08. S\u1EA3n l\u01B0\u1EE3ng & Ti\u1EC1n c\xF4ng",
+        "09": "09. \u0110\u1ED1i t\xE1c & Gia c\xF4ng",
+        "10": "10. Gi\xE1 th\xE0nh & Gi\xE1 b\xE1n",
+        "11": "11. K\u1EBF to\xE1n & B\xE1o c\xE1o",
+        "12": "12. H\u1EC7 th\u1ED1ng & C\xE0i \u0111\u1EB7t"
+      };
+      var G = (code, route, module2, title, o) => ({ code, route, module: module2, title, gv: 1, change: "Ban h\xE0nh l\u1EA7n \u0111\u1EA7u theo V2.9", video_status: "chua_co", incomplete: null, ...o, fv: o.fv || MODULE_VERSION[module2] });
+      var GUIDES = [
+        // ---------------- 01. Tổng quan ----------------
+        G("HD-01-01", "dieu-hanh", "01", "B\u1EA3ng \u0111i\u1EC1u h\xE0nh", {
+          roles: ALL,
+          purpose: "Xem nhanh t\xECnh h\xECnh s\u1EA3n xu\u1EA5t theo nh\xF3m v\xE0 c\xE1c vi\u1EC7c \u0111ang ch\u1EDD ch\xEDnh b\u1EA1n x\u1EED l\xFD.",
+          steps: ["M\u1EDF 01. T\u1ED5ng quan \u2192 B\u1EA3ng \u0111i\u1EC1u h\xE0nh.", "Xem c\xE1c \xF4 s\u1ED1 li\u1EC7u: l\u1EC7nh \u0111ang ch\u1EA1y, qu\xE1 h\u1EA1n, ch\u1EDD QC, ch\u1EDD nh\u1EADp kho (\u0111\u1EBFm theo l\u1EC7nh, kh\xF4ng c\u1ED9ng s\u1ED1 l\u01B0\u1EE3ng kh\xE1c \u0111\u01A1n v\u1ECB).", 'Xem khung "Vi\u1EC7c c\u1EE7a t\xF4i": b\u1EA5m t\u1EEBng d\xF2ng \u0111\u1EC3 \u0111i t\u1EDBi \u0111\xFAng m\xE0n h\xECnh c\u1EA7n x\u1EED l\xFD.', 'B\u1EA5m "M\u1EDF C\u1EA3nh b\xE1o & nh\u1EAFc vi\u1EC7c" \u0111\u1EC3 xem chi ti\u1EBFt c\xE1c c\u1EA3nh b\xE1o.'],
+          before: ['\u0110\u0103ng nh\u1EADp v\xE0 ch\u1ECDn \u0111\xFAng vai tr\xF2 \u0111ang l\xE0m (\xF4 "Vai tr\xF2 \u0111ang d\xF9ng" tr\xEAn c\xF9ng).'],
+          after: ["X\u1EED l\xFD vi\u1EC7c t\u1ED3n \u0111\u1ECDng \u1EDF c\xE1c m\xE0n h\xECnh \u0111\u01B0\u1EE3c d\u1EABn t\u1EDBi."],
+          checklist: ["\u0110\u1EA7u ca: m\u1EDF B\u1EA3ng \u0111i\u1EC1u h\xE0nh, xem vi\u1EC7c ch\u1EDD c\u1EE7a m\xECnh.", "Cu\u1ED1i ca: ki\u1EC3m tra kh\xF4ng c\xF2n vi\u1EC7c qu\xE1 h\u1EA1n c\u1EE7a m\xECnh."],
+          conditions: ["M\u1ED7i vai tr\xF2 ch\u1EC9 th\u1EA5y s\u1ED1 li\u1EC7u trong ph\u1EA1m vi \u0111\u01B0\u1EE3c c\u1EA5p."],
+          related: ["canh-bao", "phe-duyet", "lenh-sx", "tien-do"],
+          ui_terms: ["B\u1EA3ng \u0111i\u1EC1u h\xE0nh", "M\u1EDF C\u1EA3nh b\xE1o & nh\u1EAFc vi\u1EC7c"]
+        }),
+        G("HD-01-02", "canh-bao", "01", "C\u1EA3nh b\xE1o & nh\u1EAFc vi\u1EC7c", {
+          roles: ALL,
+          purpose: "Theo d\xF5i v\xE0 x\u1EED l\xFD c\xE1c c\u1EA3nh b\xE1o nghi\u1EC7p v\u1EE5: ch\u1EADm ti\u1EBFn \u0111\u1ED9, thi\u1EBFu v\u1EADt t\u01B0, l\u1EC7ch \u0111\u1ECBnh m\u1EE9c, ti\u1EC1n c\xF4ng ch\u1EDD duy\u1EC7t, b\u1ED9 ch\u1EDD \u0111\xF3ng h\u1ED9p l\xE2u\u2026",
+          steps: ["M\u1EDF 01. T\u1ED5ng quan \u2192 C\u1EA3nh b\xE1o & nh\u1EAFc vi\u1EC7c.", "L\u1ECDc theo nh\xF3m c\u1EA3nh b\xE1o ho\u1EB7c m\u1EE9c \u01B0u ti\xEAn.", "B\u1EA5m v\xE0o ch\u1EE9ng t\u1EEB g\u1ED1c ghi trong c\u1EA3nh b\xE1o \u0111\u1EC3 ki\u1EC3m tra.", "X\u1EED l\xFD t\u1EA1i m\xE0n h\xECnh nghi\u1EC7p v\u1EE5; c\u1EA3nh b\xE1o t\u1EF1 \u0111\xF3ng khi \u0111i\u1EC1u ki\u1EC7n kh\xF4ng c\xF2n."],
+          before: [],
+          after: ["Ghi ch\xFA k\u1EBFt qu\u1EA3 x\u1EED l\xFD n\u1EBFu c\u1EA3nh b\xE1o c\u1EA7n gi\u1EA3i tr\xECnh."],
+          checklist: ["X\u1EED l\xFD c\u1EA3nh b\xE1o \u01B0u ti\xEAn cao trong ng\xE0y.", "Kh\xF4ng t\u1EF1 k\u1EBFt lu\u1EADn l\u1ED7i c\u1EE7a ng\u01B0\u1EDDi kh\xE1c khi ch\u01B0a x\xE1c minh."],
+          conditions: ["C\u1EA3nh b\xE1o ch\u1EC9 n\xEAu vi\u1EC7c c\u1EA7n ki\u1EC3m tra \u2014 ph\u1EA7n m\u1EC1m kh\xF4ng t\u1EF1 quy tr\xE1ch nhi\u1EC7m, kh\xF4ng t\u1EF1 tr\u1EEB ti\u1EC1n c\xF4ng."],
+          related: ["dieu-hanh"],
+          ui_terms: ["C\u1EA3nh b\xE1o & nh\u1EAFc vi\u1EC7c"]
+        }),
+        G("HD-01-03", "phe-duyet", "01", "Ph\xEA duy\u1EC7t ch\u1EDD x\u1EED l\xFD", {
+          roles: ["giam_doc", "truong_phong", "quan_ly_xuong", "pho_giam_doc"],
+          purpose: "Duy\u1EC7t l\u1EC7nh s\u1EA3n xu\u1EA5t, k\u1EBF ho\u1EA1ch, ch\u1EE9ng t\u1EEB \u0111ang ch\u1EDD.",
+          steps: ["M\u1EDF 01. T\u1ED5ng quan \u2192 Ph\xEA duy\u1EC7t ch\u1EDD x\u1EED l\xFD.", 'B\u1EA5m "Xem / x\u1EED l\xFD" \u0111\u1EC3 m\u1EDF ch\u1EE9ng t\u1EEB.', 'B\u1EA5m "Duy\u1EC7t" ho\u1EB7c "T\u1EEB ch\u1ED1i" (t\u1EEB ch\u1ED1i ph\u1EA3i ghi l\xFD do).'],
+          before: ["Ki\u1EC3m tra s\u1ED1 l\u01B0\u1EE3ng, \u0111\u1ECBnh m\u1EE9c, h\u1EA1n ho\xE0n th\xE0nh tr\u01B0\u1EDBc khi duy\u1EC7t."],
+          after: ["Ng\u01B0\u1EDDi l\u1EADp nh\u1EADn k\u1EBFt qu\u1EA3; ch\u1EE9ng t\u1EEB chuy\u1EC3n b\u01B0\u1EDBc ti\u1EBFp theo."],
+          checklist: ["Kh\xF4ng duy\u1EC7t ch\u1EE9ng t\u1EEB do ch\xEDnh m\xECnh l\u1EADp (ph\u1EA7n m\u1EC1m ch\u1EB7n)."],
+          conditions: ["Ng\u01B0\u1EDDi l\u1EADp ph\u1EA3i kh\xE1c ng\u01B0\u1EDDi duy\u1EC7t, k\u1EC3 c\u1EA3 khi ki\xEAm nhi\u1EC7m."],
+          related: ["ke-hoach", "lenh-sx"],
+          ui_terms: ["Xem / x\u1EED l\xFD", "Duy\u1EC7t", "T\u1EEB ch\u1ED1i"]
+        }),
+        G("HD-01-04", "lich", "01", "L\u1ECBch c\xF4ng vi\u1EC7c", {
+          roles: ALL,
+          purpose: "Vi\u1EC7c v\xE0 h\u1EA1n x\u1EED l\xFD theo ng\xE0y.",
+          steps: ['Hi\u1EC7n xem vi\u1EC7c v\xE0 h\u1EA1n t\u1EA1i 01 \u2192 B\u1EA3ng \u0111i\u1EC1u h\xE0nh (khung "Vi\u1EC7c c\u1EE7a t\xF4i") v\xE0 01 \u2192 C\u1EA3nh b\xE1o & nh\u1EAFc vi\u1EC7c.'],
+          before: [],
+          after: [],
+          checklist: [],
+          conditions: [],
+          related: ["dieu-hanh", "canh-bao"],
+          ui_terms: [],
+          incomplete: "M\xE0n h\xECnh l\u1ECBch c\xF4ng vi\u1EC7c d\u1EA1ng l\u1ECBch th\xE1ng ch\u01B0a tri\u1EC3n khai."
+        }),
+        // ---------------- 02. Kế hoạch & Sản xuất ----------------
+        G("HD-02-01", "ke-hoach", "02", "K\u1EBF ho\u1EA1ch s\u1EA3n xu\u1EA5t", {
+          roles: MGR,
+          purpose: "X\xE1c \u0111\u1ECBnh s\u1EA3n xu\u1EA5t m\u1EB7t h\xE0ng g\xEC, bao nhi\xEAu, khi n\xE0o; ph\xE1t h\xE0nh l\u1EC7nh s\u1EA3n xu\u1EA5t ch\xEDnh th\u1EE9c.",
+          steps: ["M\u1EDF 02 \u2192 K\u1EBF ho\u1EA1ch s\u1EA3n xu\u1EA5t, ch\u1ECDn k\u1EF3 k\u1EBF ho\u1EA1ch.", "M\u1ED7i d\xF2ng: ch\u1ECDn m\u1EE5c \u0111\xEDch (kinh doanh / \u0111\u01A1n h\xE0ng / OEM / th\u1EED nghi\u1EC7m), s\u1EA3n ph\u1EA9m, nh\u1EADp s\u1ED1 l\u01B0\u1EE3ng c\u1EA7n \u0111\xE1p \u1EE9ng (\xF4 tr\u1EAFng).", 'Ph\u1EA7n m\u1EC1m t\u1EF1 t\xEDnh t\u1ED3n kh\u1EA3 d\u1EE5ng, \u0111ang s\u1EA3n xu\u1EA5t, s\u1ED1 \u0111\u1EC1 xu\u1EA5t (\xF4 x\xE1m). B\u1EA5m "Xem chi ti\u1EBFt" \u0111\u1EC3 xem ngu\u1ED3n s\u1ED1 li\u1EC7u.', "Nh\u1EADp s\u1ED1 l\u01B0\u1EE3ng quy\u1EBFt \u0111\u1ECBnh (\xF4 v\xE0ng); kh\xE1c s\u1ED1 \u0111\u1EC1 xu\u1EA5t ph\u1EA3i ghi l\xFD do.", 'B\u1EA5m "L\u1EADp k\u1EBF ho\u1EA1ch", r\u1ED3i "G\u1EEDi duy\u1EC7t".', 'Sau khi \u0111\u01B0\u1EE3c duy\u1EC7t, b\u1EA5m "Ph\xE1t h\xE0nh l\u1EC7nh s\u1EA3n xu\u1EA5t" \u0111\u1EC3 t\u1EA1o l\u1EC7nh theo s\u1ED1 quy\u1EBFt \u0111\u1ECBnh.'],
+          before: ["Danh m\u1EE5c th\xE0nh ph\u1EA9m c\xF3 BOM \u0111\xE3 duy\u1EC7t.", "T\u1ED3n kho an to\xE0n c\u1EE7a SKU \u0111\xE3 khai b\xE1o (n\u1EBFu d\xF9ng g\u1EE3i \xFD)."],
+          after: ["L\u1EC7nh \u1EDF tr\u1EA1ng th\xE1i ch\u1EDD v\u1EADt t\u01B0 \u2192 l\u1EADp Y\xEAu c\u1EA7u c\u1EA5p v\u1EADt t\u01B0."],
+          checklist: ["\u0110\u1ED1i chi\u1EBFu \u0111\u01A1n h\xE0ng / h\u1EE3p \u0111\u1ED3ng tr\u01B0\u1EDBc khi nh\u1EADp nhu c\u1EA7u.", "Ghi l\xFD do khi s\u1ED1 quy\u1EBFt \u0111\u1ECBnh kh\xE1c \u0111\u1EC1 xu\u1EA5t."],
+          conditions: ["\u0110\u1EC1 xu\u1EA5t = MAX(0, c\u1EA7n \u0111\xE1p \u1EE9ng \u2212 t\u1ED3n kh\u1EA3 d\u1EE5ng \u2212 \u0111ang s\u1EA3n xu\u1EA5t \u0111\xFAng h\u1EA1n ch\u01B0a ph\xE2n b\u1ED5).", "Ng\u01B0\u1EDDi duy\u1EC7t k\u1EBF ho\u1EA1ch kh\xE1c ng\u01B0\u1EDDi l\u1EADp."],
+          related: ["lenh-sx", "cap-vat-tu", "tien-do", "dt-de-nghi-mua", "dieu-hanh"],
+          ui_terms: ["L\u1EADp k\u1EBF ho\u1EA1ch", "G\u1EEDi duy\u1EC7t", "Ph\xE1t h\xE0nh l\u1EC7nh s\u1EA3n xu\u1EA5t", "Xem chi ti\u1EBFt"]
+        }),
+        G("HD-02-02", "lenh-sx", "02", "L\u1EC7nh s\u1EA3n xu\u1EA5t", {
+          roles: [...MGR, "qc", "kho", "ke_toan"],
+          purpose: "L\u1EADp v\xE0 qu\u1EA3n l\xFD t\u1EEBng l\u1EC7nh: duy\u1EC7t, c\u1EA5p v\u1EADt t\u01B0, s\u1EA3n xu\u1EA5t, QC, nh\u1EADp kho, quy\u1EBFt to\xE1n, \u0111\xF3ng l\u1EC7nh.",
+          steps: ["M\u1EDF 02 \u2192 L\u1EC7nh s\u1EA3n xu\u1EA5t. L\u1ECDc theo tr\u1EA1ng th\xE1i, nh\xF3m, s\u1EA3n ph\u1EA9m.", 'L\u1EADp l\u1EC7nh l\u1EBB: b\u1EA5m "T\u1EA1o l\u1EC7nh s\u1EA3n xu\u1EA5t", ch\u1ECDn s\u1EA3n ph\u1EA9m (quy c\xE1ch \u0111\xF3ng g\xF3i l\u1EA5y m\u1EB7c \u0111\u1ECBnh theo SKU), s\u1ED1 l\u01B0\u1EE3ng, h\u1EA1n.', "B\u1EA5m v\xE0o m\xE3 l\u1EC7nh \u0111\u1EC3 m\u1EDF chi ti\u1EBFt: xem s\u1ED1 \u0111\u1EA1t QC, ch\u1EDD \u0111\xF3ng h\u1ED9p, \u0111\xE3 \u0111\xF3ng h\u1ED9p, \u0111\xE3 nh\u1EADp kho, v\u1EADt t\u01B0 theo BOM.", 'D\xF9ng c\xE1c n\xFAt thao t\xE1c theo b\u01B0\u1EDBc: "G\u1EEDi duy\u1EC7t" \u2192 "Duy\u1EC7t l\u1EC7nh" \u2192 \u2026 \u2192 "\u0110\xF3ng l\u1EC7nh".', 'C\u1EA7n \u0111\u1ED5i s\u1ED1 l\u01B0\u1EE3ng / th\u1EDDi h\u1EA1n: b\u1EA5m "\u0110i\u1EC1u ch\u1EC9nh s\u1ED1 l\u01B0\u1EE3ng / th\u1EDDi h\u1EA1n" (ph\u1EA3i \u0111\u01B0\u1EE3c duy\u1EC7t).', 'K\u1EBF to\xE1n: b\u1EA5m "H\u1ED3 s\u01A1 k\u1EBF to\xE1n" \u0111\u1EC3 xem to\xE0n b\u1ED9 ch\u1EE9ng t\u1EEB c\u1EE7a l\u1EC7nh.'],
+          before: ["K\u1EBF ho\u1EA1ch \u0111\xE3 duy\u1EC7t ho\u1EB7c c\xF3 nhu c\u1EA7u \u0111\u1ED9t xu\u1EA5t \u0111\u01B0\u1EE3c ph\xE9p."],
+          after: ["L\u1EC7nh duy\u1EC7t xong ch\u1ED1t phi\xEAn b\u1EA3n BOM \u0111ang hi\u1EC7u l\u1EF1c (BOM m\u1EDBi sau \u0111\xF3 kh\xF4ng \u0111\u1ED5i l\u1EC7nh n\xE0y)."],
+          checklist: ["Ki\u1EC3m tra quy c\xE1ch \u0111\xF3ng g\xF3i c\u1EE7a l\u1EC7nh.", "Kh\xF4ng h\u1EE7y l\u1EC7nh \u0111\xE3 giao v\u1EADt t\u01B0 (ph\u1EA3i tr\u1EA3 v\u1EADt t\u01B0 v\xE0 quy\u1EBFt to\xE1n)."],
+          conditions: ["Ng\u01B0\u1EDDi duy\u1EC7t kh\xE1c ng\u01B0\u1EDDi l\u1EADp.", "L\u1EC7nh ch\u1EC9 \u0111\xF3ng khi h\u1EBFt b\xE1n th\xE0nh ph\u1EA9m, h\u1EBFt b\u1ED9 ch\u1EDD \u0111\xF3ng h\u1ED9p, h\u1EBFt phi\u1EBFu \u0111\xF3ng h\u1ED9p ch\u1EDD nh\u1EADp v\xE0 \u0111\xE3 quy\u1EBFt to\xE1n v\u1EADt t\u01B0."],
+          related: ["ke-hoach", "cap-vat-tu", "phan-cong", "bao-cao-sl", "ban-thanh-pham", "nhap-tp", "tien-do", "kt-lenh", "gia-thanh"],
+          ui_terms: ["T\u1EA1o l\u1EC7nh s\u1EA3n xu\u1EA5t", "G\u1EEDi duy\u1EC7t", "Duy\u1EC7t l\u1EC7nh", "\u0110\xF3ng l\u1EC7nh", "\u0110i\u1EC1u ch\u1EC9nh s\u1ED1 l\u01B0\u1EE3ng / th\u1EDDi h\u1EA1n", "H\u1ED3 s\u01A1 k\u1EBF to\xE1n"]
+        }),
+        G("HD-02-03", "lich-sx", "02", "L\u1ECBch s\u1EA3n xu\u1EA5t", {
+          roles: MGR,
+          purpose: "S\u1EAFp x\u1EBFp l\u1ECBch theo t\u1EEBng nh\xF3m s\u1EA3n xu\u1EA5t, ki\u1EC3m tra v\u01B0\u1EE3t \u0111\u1ECBnh m\u1EE9c ca.",
+          steps: ["M\u1EDF 02 \u2192 L\u1ECBch s\u1EA3n xu\u1EA5t, ch\u1ECDn nh\xF3m v\xE0 tu\u1EA7n.", 'Th\xEAm l\u1ECBch cho l\u1EC7nh / c\xF4ng \u0111o\u1EA1n / ca; ph\u1EA7n m\u1EC1m b\xE1o "V\u01B0\u1EE3t \u0111\u1ECBnh m\u1EE9c" n\u1EBFu qu\xE1 n\u0103ng l\u1EF1c ca.', "\u0110i\u1EC1u ch\u1EC9nh l\u1ECBch khi c\xF3 thay \u0111\u1ED5i (l\u01B0u l\u1ECBch s\u1EED thay \u0111\u1ED5i)."],
+          before: ["L\u1EC7nh \u0111\xE3 duy\u1EC7t; \u0111\u1ECBnh m\u1EE9c ca c\u1EE7a nh\xF3m \u0111\xE3 khai b\xE1o (12 \u2192 Danh m\u1EE5c n\u1EC1n)."],
+          after: ["Ph\xE2n c\xF4ng s\u1EA3n xu\u1EA5t theo l\u1ECBch."],
+          checklist: ["Kh\xF4ng x\u1EBFp v\u01B0\u1EE3t \u0111\u1ECBnh m\u1EE9c ca khi ch\u01B0a c\xF3 ph\u01B0\u01A1ng \xE1n t\u0103ng ca."],
+          conditions: [],
+          related: ["phan-cong", "lenh-sx"],
+          ui_terms: ["L\u1ECBch s\u1EA3n xu\u1EA5t"]
+        }),
+        G("HD-02-04", "cap-vat-tu", "02", "Y\xEAu c\u1EA7u c\u1EA5p v\u1EADt t\u01B0", {
+          roles: [...MGR, "kho", "nhan_vien"],
+          gv: 2,
+          change: "V2.7: th\xEAm lo\u1EA1i c\u1EA5p bao b\xEC cho b\u01B0\u1EDBc \u0111\xF3ng g\xF3i; v\u1EADt t\u01B0 ph\u1EE5 (keo, d\xE2y d\xF9) c\u1EA5p theo chu k\u1EF3",
+          purpose: "\u0110\u1EC1 ngh\u1ECB kho c\u1EA5p nguy\xEAn v\u1EADt li\u1EC7u theo l\u1EC7nh / c\xF4ng \u0111o\u1EA1n; qu\u1EA3n l\xFD v\u1EADt t\u01B0 ph\u1EE5 theo chu k\u1EF3.",
+          steps: ["M\u1EDF 02 \u2192 Y\xEAu c\u1EA7u c\u1EA5p v\u1EADt t\u01B0.", 'Ch\u1ECDn l\u1EC7nh, c\xF4ng \u0111o\u1EA1n, ng\u01B0\u1EDDi nh\u1EADn v\u1EADt t\u01B0; ch\u1ECDn "Lo\u1EA1i c\u1EA5p": v\u1EADt t\u01B0 s\u1EA3n xu\u1EA5t theo \u0111\u1ECBnh m\u1EE9c b\u1ED9, ho\u1EB7c bao b\xEC cho b\u01B0\u1EDBc \u0111\xF3ng g\xF3i.', 'B\u1EA5m "L\u1EADp y\xEAu c\u1EA7u theo \u0111\u1ECBnh m\u1EE9c BOM" \u2014 s\u1ED1 l\u01B0\u1EE3ng t\u1EF1 t\xEDnh theo \u0111\u1ECBnh m\u1EE9c (bao b\xEC theo s\u1ED1 h\u1ED9p).', "Th\u1EE7 kho giao; ng\u01B0\u1EDDi nh\u1EADn k\xFD s\u1ED1 th\u1EF1c nh\u1EADn (\u0111\u1EE7 / thi\u1EBFu / t\u1EEB ch\u1ED1i) \u1EDF 04. Kho.", 'V\u1EADt t\u01B0 ph\u1EE5: ph\u1EA7n "V\u1EADt t\u01B0 ph\u1EE5 theo chu k\u1EF3 s\u1EED d\u1EE5ng" \u2014 kho b\u1EA5m "C\u1EA5p theo chu k\u1EF3"; ng\u01B0\u1EDDi nh\u1EADn k\xFD; khi h\u1EBFt b\u1EA5m "K\u1EBFt th\xFAc" v\xE0 nh\u1EADp s\u1ED1 c\xF2n l\u1EA1i, tr\u1EA3 l\u1EA1i, s\u1EA3n l\u01B0\u1EE3ng.'],
+          before: ["L\u1EC7nh \u0111\xE3 duy\u1EC7t; t\u1ED3n kho \u0111\u1EE7."],
+          after: ["V\u1EADt t\u01B0 v\xE0o s\u1ED5 v\u1EADt t\u01B0 c\u1EE7a ng\u01B0\u1EDDi nh\u1EADn; b\xE1o c\xE1o s\u1EA3n l\u01B0\u1EE3ng s\u1EBD \u0111\u1ED1i chi\u1EBFu theo s\u1ED5 n\xE0y."],
+          checklist: ["Ng\u01B0\u1EDDi nh\u1EADn ph\u1EA3i t\u1EF1 k\xFD, kh\xF4ng k\xFD thay.", "K\u1EBFt th\xFAc chu k\u1EF3 v\u1EADt t\u01B0 ph\u1EE5 khi d\xF9ng h\u1EBFt; ti\xEAu hao v\u01B0\u1EE3t 130% b\xECnh qu\xE2n ph\u1EA3i ghi l\xFD do."],
+          conditions: ["Ng\u01B0\u1EDDi giao kh\xE1c ng\u01B0\u1EDDi nh\u1EADn.", "Kh\xF4ng coi s\u1ED1 c\u1EA5p l\xE0 s\u1ED1 \u0111\xE3 d\xF9ng."],
+          related: ["lenh-sx", "kho", "bao-cao-sl", "kt-nxt", "gia-thanh", "kt-xuat-misa"],
+          ui_terms: ["L\u1EADp y\xEAu c\u1EA7u theo \u0111\u1ECBnh m\u1EE9c BOM", "Lo\u1EA1i c\u1EA5p", "V\u1EADt t\u01B0 ph\u1EE5 theo chu k\u1EF3 s\u1EED d\u1EE5ng", "C\u1EA5p theo chu k\u1EF3", "K\u1EBFt th\xFAc"]
+        }),
+        G("HD-02-05", "phan-cong", "02", "Ph\xE2n c\xF4ng s\u1EA3n xu\u1EA5t", {
+          roles: [...MGR, "nhan_vien"],
+          purpose: "Giao vi\u1EC7c theo nh\xE2n vi\xEAn, c\xF4ng \u0111o\u1EA1n, m\xE1y, s\u1ED1 l\u01B0\u1EE3ng, h\u1EA1n; k\xE8m SOP, ti\xEAu chu\u1EA9n QC, video k\u1EF9 thu\u1EADt.",
+          steps: ['Qu\u1EA3n l\xFD: m\u1EDF 02 \u2192 Ph\xE2n c\xF4ng s\u1EA3n xu\u1EA5t, ch\u1ECDn l\u1EC7nh, c\xF4ng \u0111o\u1EA1n, ng\u01B0\u1EDDi l\xE0m, s\u1ED1 l\u01B0\u1EE3ng, h\u1EA1n r\u1ED3i b\u1EA5m "Ph\xE2n c\xF4ng".', 'Nh\xE2n vi\xEAn: xem "Vi\u1EC7c c\u1EE7a t\xF4i", b\u1EA5m "Nh\u1EADn vi\u1EC7c".', 'B\u1EA5m "Xem video" (n\u1EBFu c\xF3) \u0111\u1EC3 xem h\u01B0\u1EDBng d\u1EABn k\u1EF9 thu\u1EADt c\u1EE7a c\xF4ng \u0111o\u1EA1n.'],
+          before: ["L\u1EC7nh c\xF3 v\u1EADt t\u01B0; nh\xE2n vi\xEAn thu\u1ED9c nh\xF3m."],
+          after: ["Nh\xE2n vi\xEAn b\xE1o c\xE1o s\u1EA3n l\u01B0\u1EE3ng theo vi\u1EC7c \u0111\u01B0\u1EE3c giao."],
+          checklist: ["Ghi r\xF5 s\u1ED1 l\u01B0\u1EE3ng \u0111\u01B0\u1EE3c giao \u0111\u1EC3 \u0111\u1ED1i chi\u1EBFu khi b\xE1o c\xE1o."],
+          conditions: [],
+          related: ["bao-cao-sl", "lich-sx"],
+          ui_terms: ["Ph\xE2n c\xF4ng", "Nh\u1EADn vi\u1EC7c", "Xem video"]
+        }),
+        G("HD-02-06", "bao-cao-sl", "02", "B\xE1o c\xE1o s\u1EA3n l\u01B0\u1EE3ng", {
+          roles: ["nhan_vien", "quan_ly_xuong", "qc"],
+          gv: 2,
+          change: "V2.7: b\xE1o c\xE1o theo s\u1ED1 b\u1ED9 th\u1EF1c t\u1EBF; nh\u1EADp theo h\u1ED9p \u0111\u1EE7 + b\u1ED9 l\u1EBB; s\u1ED5 v\u1EADt t\u01B0 nh\xE2n vi\xEAn; gi\u1EA3i tr\xECnh ch\xEAnh l\u1EC7ch",
+          purpose: "Ghi nh\u1EADn s\u1ED1 b\u1ED9 th\u1EF1c t\u1EBF \u0111\xE3 l\xE0m v\xE0 v\u1EADt t\u01B0 c\xF2n gi\u1EEF; QC / qu\u1EA3n l\xFD nghi\u1EC7m thu.",
+          steps: ["M\u1EDF 02 \u2192 B\xE1o c\xE1o s\u1EA3n l\u01B0\u1EE3ng, ch\u1ECDn l\u1EC7nh v\xE0 c\xF4ng \u0111o\u1EA1n.", 'Nh\u1EADp "S\u1ED1 \u0111\u01B0\u1EE3c giao" (t\u1EF1 \u0111i\u1EC1n n\u1EBFu \u0111\xE3 ph\xE2n c\xF4ng).', 'Nh\u1EADp "S\u1ED1 b\u1ED9 ho\xE0n th\xE0nh" \u2014 ho\u1EB7c nh\u1EADp "Ho\u1EB7c nh\u1EADp: s\u1ED1 h\u1ED9p \u0111\u1EE7" v\xE0 "+ s\u1ED1 b\u1ED9 l\u1EBB", ph\u1EA7n m\u1EC1m t\u1EF1 \u0111\u1ED5i ra s\u1ED1 b\u1ED9.', 'Nh\u1EADp "S\u1ED1 b\u1ED9 ch\u01B0a ho\xE0n thi\u1EC7n (l\xE0m ti\u1EBFp sau)", l\u1ED7i s\u1EEDa \u0111\u01B0\u1EE3c / kh\xF4ng s\u1EEDa \u0111\u01B0\u1EE3c.', "B\u1EA3ng v\u1EADt t\u01B0: ch\u1EC9 nh\u1EADp khi c\xF2n l\u1EA1i, tr\u1EA3 l\u1EA1i kho ho\u1EB7c hao h\u1EE5t; b\u1ECF tr\u1ED1ng = d\xF9ng \u0111\xFAng \u0111\u1ECBnh m\u1EE9c.", 'L\u1EC7ch qu\xE1 dung sai: nh\u1EADp "Gi\u1EA3i tr\xECnh ch\xEAnh l\u1EC7ch v\u1EADt t\u01B0 (n\u1EBFu c\xF3)". B\u1EA5m "G\u1EEDi b\xE1o c\xE1o".', 'QC / qu\u1EA3n l\xFD b\u1EA5m "Nghi\u1EC7m thu" (ng\u01B0\u1EDDi b\xE1o c\xE1o kh\xF4ng t\u1EF1 nghi\u1EC7m thu).'],
+          before: ["\u0110\xE3 nh\u1EADn v\u1EADt t\u01B0 (k\xFD nh\u1EADn) v\xE0 \u0111\u01B0\u1EE3c ph\xE2n c\xF4ng."],
+          after: ['B\u1ED9 \u0111\u1EA1t QC c\xF4ng \u0111o\u1EA1n cu\u1ED1i th\xE0nh "ch\u1EDD \u0111\xF3ng h\u1ED9p"; ti\u1EC1n c\xF4ng 900\u0111/b\u1ED9 \u0111\u1EA1t QC \u0111\u01B0\u1EE3c ghi ch\u1EDD duy\u1EC7t.'],
+          checklist: ["B\xE1o c\xE1o \u0111\xFAng s\u1ED1 b\u1ED9 th\u1EF1c t\u1EBF, kh\xF4ng c\u1EA7n \u0111\u1EE7 h\u1ED9p.", "Tr\u1EA3 v\u1EADt t\u01B0 th\u1EEBa b\u1EB1ng ch\u1EE9ng t\u1EEB (ph\u1EA7n m\u1EC1m t\u1EF1 l\u1EADp phi\u1EBFu nh\u1EADp \u0111\u1EC3 th\u1EE7 kho k\xFD)."],
+          conditions: ["V\u1EADt t\u01B0 ch\u01B0a d\xF9ng ho\u1EB7c s\u1EA3n l\u01B0\u1EE3ng ch\u01B0a \u0111\u1EE7 h\u1ED9p kh\xF4ng b\u1ECB coi l\xE0 th\u1EA5t tho\xE1t."],
+          related: ["phan-cong", "ban-thanh-pham", "nhap-tp", "san-luong", "gia-thanh", "kt-lenh"],
+          ui_terms: ["S\u1ED1 \u0111\u01B0\u1EE3c giao", "S\u1ED1 b\u1ED9 ho\xE0n th\xE0nh", "Ho\u1EB7c nh\u1EADp: s\u1ED1 h\u1ED9p \u0111\u1EE7", "+ s\u1ED1 b\u1ED9 l\u1EBB", "S\u1ED1 b\u1ED9 ch\u01B0a ho\xE0n thi\u1EC7n (l\xE0m ti\u1EBFp sau)", "Gi\u1EA3i tr\xECnh ch\xEAnh l\u1EC7ch v\u1EADt t\u01B0 (n\u1EBFu c\xF3)", "G\u1EEDi b\xE1o c\xE1o", "Nghi\u1EC7m thu"]
+        }),
+        G("HD-02-07", "ban-thanh-pham", "02", "Qu\u1EA3n l\xFD b\xE1n th\xE0nh ph\u1EA9m & \u0111\xF3ng h\u1ED9p", {
+          roles: ["nhan_vien", "quan_ly_xuong", "qc"],
+          gv: 2,
+          change: "V2.7: 4 tr\u1EA1ng th\xE1i b\xE1n th\xE0nh ph\u1EA9m, l\xE0m ti\u1EBFp ca sau, \u0111\xF3ng h\u1ED9p gom b\u1ED9 t\u1EEB nhi\u1EC1u ng\u01B0\u1EDDi",
+          purpose: "Theo d\xF5i h\xE0ng ch\u01B0a ho\xE0n thi\u1EC7n theo 4 tr\u1EA1ng th\xE1i, b\xE0n giao gi\u1EEFa c\xF4ng \u0111o\u1EA1n, \u0111\xF3ng h\u1ED9p.",
+          steps: ["M\u1EDF 02 \u2192 Qu\u1EA3n l\xFD b\xE1n th\xE0nh ph\u1EA9m. Xem 4 \xF4: \u0111ang \u1EDF c\xF4ng \u0111o\u1EA1n \xB7 ho\xE0n thi\u1EC7n ch\u1EDD QC \xB7 \u0111\u1EA1t QC ch\u1EDD \u0111\xF3ng h\u1ED9p \xB7 \u0111\xE3 \u0111\xF3ng h\u1ED9p ch\u1EDD nh\u1EADp kho.", 'B\xE0n giao l\xF4 sang c\xF4ng \u0111o\u1EA1n / ng\u01B0\u1EDDi kh\xE1c: "L\u1EADp phi\u1EBFu b\xE0n giao"; ng\u01B0\u1EDDi nh\u1EADn "K\xFD nh\u1EADn".', 'L\xE0m d\u1EDF chuy\u1EC3n ca: ch\u1ECDn "L\xE0m ti\u1EBFp ca / ng\xE0y sau" (kh\xF4ng \u0111\u1ED5i s\u1ED1, kh\xF4ng t\xEDnh th\xEAm ti\u1EC1n c\xF4ng).', '\u0110\xF3ng h\u1ED9p: b\u1EA5m "\u0110\xF3ng h\u1ED9p" \u1EDF l\u1EC7nh c\xF3 b\u1ED9 ch\u1EDD; nh\u1EADp s\u1ED1 h\u1ED9p \u0111\u1EE7, b\u1ED9 l\u1EBB (b\u1ED9 l\u1EBB ph\u1EA3i ghi l\xFD do), bao b\xEC th\u1EF1c d\xF9ng; b\u1EA5m "L\u1EADp phi\u1EBFu \u0111\xF3ng h\u1ED9p".'],
+          before: ["B\u1ED9 \u0111\xE3 \u0111\u01B0\u1EE3c QC nghi\u1EC7m thu \u0111\u1EA1t."],
+          after: ["Phi\u1EBFu \u0111\xF3ng h\u1ED9p ch\u1EDD \u0111\u1EC1 ngh\u1ECB nh\u1EADp kho (08. Y\xEAu c\u1EA7u nh\u1EADp th\xE0nh ph\u1EA9m)."],
+          checklist: ["Ch\u1EC9 gom b\u1ED9 c\xF9ng l\u1EC7nh, c\xF9ng quy c\xE1ch, c\xF9ng ch\u1EE7 h\xE0ng.", "S\u1ED1 b\u1ED9 ph\u1EA3i kh\u1EDBp s\u1ED1 h\u1ED9p \xD7 quy c\xE1ch + b\u1ED9 l\u1EBB."],
+          conditions: ["\u0110\xF3ng h\u1ED9p kh\xF4ng t\xEDnh ti\u1EC1n c\xF4ng l\u1EA7n n\u1EEFa (900\u0111/b\u1ED9 \u0111\xE3 g\u1ED3m \u0111\xF3ng h\u1ED9p, d\xE1n tem)."],
+          related: ["lenh-sx", "phan-cong", "bao-cao-sl", "nhap-tp", "san-luong", "gia-thanh", "kt-lenh"],
+          ui_terms: ["L\u1EADp phi\u1EBFu b\xE0n giao", "K\xFD nh\u1EADn", "L\xE0m ti\u1EBFp ca / ng\xE0y sau", "\u0110\xF3ng h\u1ED9p", "L\u1EADp phi\u1EBFu \u0111\xF3ng h\u1ED9p"]
+        }),
+        G("HD-02-08", "nhap-tp", "02", "Y\xEAu c\u1EA7u nh\u1EADp th\xE0nh ph\u1EA9m", {
+          roles: ["quan_ly_xuong", "kho", "giam_doc"],
+          gv: 2,
+          change: "V2.7: h\xE0ng \u0111\xF3ng h\u1ED9p \u0111\u1EC1 ngh\u1ECB theo phi\u1EBFu \u0111\xF3ng h\u1ED9p; kho x\xE1c nh\u1EADn theo s\u1ED1 h\u1ED9p",
+          purpose: "B\xE0n giao th\xE0nh ph\u1EA9m \u0111\u1EA1t QC v\u1EC1 kho; kho x\xE1c nh\u1EADn th\u1EF1c nh\u1EADn.",
+          steps: ["M\u1EDF 02 \u2192 Y\xEAu c\u1EA7u nh\u1EADp th\xE0nh ph\u1EA9m, ch\u1ECDn l\u1EC7nh.", 'S\u1EA3n ph\u1EA9m \u0111\xF3ng h\u1ED9p: ph\u1EA7n m\u1EC1m l\u1EA5y to\xE0n b\u1ED9 phi\u1EBFu \u0111\xF3ng h\u1ED9p \u0111ang ch\u1EDD (kh\xF4ng nh\u1EADp s\u1ED1 l\u1EBB b\u1EB1ng tay). B\u1EA5m "\u0110\u1EC1 ngh\u1ECB nh\u1EADp kho".', 'Th\u1EE7 kho b\u1EA5m "Kho x\xE1c nh\u1EADn", ch\u1ECDn \u0111\u1EE7 / m\u1ED9t ph\u1EA7n / thi\u1EBFu / t\u1EEB ch\u1ED1i; h\xE0ng \u0111\xF3ng h\u1ED9p nh\u1EADp "S\u1ED1 h\u1ED9p nh\u1EADn l\u1EA7n n\xE0y".'],
+          before: ["\u0110\xE3 \u0111\xF3ng h\u1ED9p (v\u1EDBi s\u1EA3n ph\u1EA9m \u0111\xF3ng h\u1ED9p)."],
+          after: ["Th\xE0nh ph\u1EA9m v\xE0o t\u1ED3n kho b\xE1n \u0111\u01B0\u1EE3c; gi\xE1 th\xE0nh \u0111\u01A1n v\u1ECB \u0111\u01B0\u1EE3c ghi \u0111\u1EC3 d\xF9ng cho giao h\xE0ng v\xE0 MISA."],
+          checklist: ["Kho \u0111\u1EBFm th\u1EF1c t\u1EBF tr\u01B0\u1EDBc khi x\xE1c nh\u1EADn.", "Kh\xF4ng x\xE1c nh\u1EADn hai l\u1EA7n cho c\xF9ng m\u1ED9t l\xF4 (ph\u1EA7n m\u1EC1m ch\u1EB7n)."],
+          conditions: ["B\u1ED9 ch\u1EDD \u0111\xF3ng h\u1ED9p ch\u01B0a ph\u1EA3i t\u1ED3n kho b\xE1n \u0111\u01B0\u1EE3c."],
+          related: ["ban-thanh-pham", "kho", "dt-giao-hang", "kt-nxt", "gia-thanh", "kt-xuat-misa"],
+          ui_terms: ["\u0110\u1EC1 ngh\u1ECB nh\u1EADp kho", "Kho x\xE1c nh\u1EADn"]
+        }),
+        G("HD-02-09", "tien-do", "02", "Ti\u1EBFn \u0111\u1ED9 s\u1EA3n xu\u1EA5t", {
+          roles: [...MGR, "qc"],
+          purpose: "Theo d\xF5i ti\u1EBFn \u0111\u1ED9 t\u1EEBng nh\xF3m, t\u1EEBng l\u1EC7nh; ph\xE1t hi\u1EC7n nguy c\u01A1 ch\u1EADm.",
+          steps: ["M\u1EDF 02 \u2192 Ti\u1EBFn \u0111\u1ED9 s\u1EA3n xu\u1EA5t.", "Xem thanh ti\u1EBFn \u0111\u1ED9, ng\xE0y c\xF2n l\u1EA1i, m\u1EE9c r\u1EE7i ro.", "B\u1EA5m v\xE0o l\u1EC7nh \u0111\u1EC3 x\u1EED l\xFD."],
+          before: [],
+          after: [],
+          checklist: ['L\u1EC7nh "nguy c\u01A1 ch\u1EADm": b\xE1o tr\u01B0\u1EDFng nh\xF3m \u0111i\u1EC1u ch\u1EC9nh l\u1ECBch.'],
+          conditions: [],
+          related: ["lenh-sx", "dieu-hanh"],
+          ui_terms: ["Ti\u1EBFn \u0111\u1ED9 s\u1EA3n xu\u1EA5t"]
+        }),
+        G("HD-02-10", "thong-ke", "02", "Th\u1ED1ng k\xEA s\u1EA3n xu\u1EA5t", {
+          roles: [...MGR, "ke_toan"],
+          purpose: "T\u1ED5ng h\u1EE3p k\u1EBFt qu\u1EA3 ng\xE0y, tu\u1EA7n, th\xE1ng; xu\u1EA5t Excel.",
+          steps: ["M\u1EDF 02 \u2192 Th\u1ED1ng k\xEA s\u1EA3n xu\u1EA5t, ch\u1ECDn k\u1EF3 v\xE0 c\xE1ch xem.", 'B\u1EA5m "Xu\u1EA5t Excel (CSV)" n\u1EBFu c\u1EA7n g\u1EEDi b\xE1o c\xE1o.'],
+          before: [],
+          after: [],
+          checklist: [],
+          conditions: [],
+          related: [],
+          ui_terms: ["Xu\u1EA5t Excel (CSV)"]
+        }),
+        // ---------------- 03. Danh mục sản xuất ----------------
+        G("HD-03-01", "dm-nvl", "03", "Danh m\u1EE5c nguy\xEAn v\u1EADt li\u1EC7u", {
+          roles: ["giam_doc", "kho", "ke_toan", "quan_ly_xuong", "quan_tri"],
+          gv: 2,
+          change: "V2.8: s\u1EEDa, x\xF3a v\u1EADt t\u01B0 t\u1EA1o nh\u1EA7m, ng\u1EEBng d\xF9ng / d\xF9ng l\u1EA1i; m\xF4 t\u1EA3 chi ti\u1EBFt t\u1EEBng \xF4",
+          purpose: "Khai b\xE1o nguy\xEAn v\u1EADt li\u1EC7u: \u0111\u01A1n v\u1ECB nh\u1EADp, \u0111\u01A1n v\u1ECB d\xF9ng, h\u1EC7 s\u1ED1 quy \u0111\u1ED5i, c\xE1ch t\xEDnh ti\xEAu hao, gi\xE1 v\u1ED1n; chuy\u1EC3n h\xE0ng kinh doanh sang nguy\xEAn v\u1EADt li\u1EC7u.",
+          steps: ["M\u1EDF 03 \u2192 Danh m\u1EE5c nguy\xEAn v\u1EADt li\u1EC7u.", 'Th\xEAm: \u0111i\u1EC1n c\xE1c \xF4 (\u0111\u1ECDc d\xF2ng m\xF4 t\u1EA3 d\u01B0\u1EDBi m\u1ED7i \xF4) r\u1ED3i b\u1EA5m "Th\xEAm nguy\xEAn v\u1EADt li\u1EC7u".', 'S\u1EEDa: b\u1EA5m "S\u1EEDa" \u1EDF d\xF2ng v\u1EADt t\u01B0 \u2192 "L\u01B0u thay \u0111\u1ED5i". M\xE3 ch\u1EC9 \u0111\u1ED5i \u0111\u01B0\u1EE3c khi ch\u01B0a c\xF3 ch\u1EE9ng t\u1EEB.', 'T\u1EA1o nh\u1EA7m (ch\u01B0a c\xF3 ch\u1EE9ng t\u1EEB): b\u1EA5m "X\xF3a" v\xE0 ghi l\xFD do. \u0110\xE3 c\xF3 ch\u1EE9ng t\u1EEB: b\u1EA5m "Ng\u1EEBng d\xF9ng" (d\xF9ng l\u1EA1i b\u1EB1ng "D\xF9ng l\u1EA1i").', 'Chuy\u1EC3n h\xE0ng kinh doanh: \u0111i\u1EC1n ph\u1EA7n "Chuy\u1EC3n h\xE0ng kinh doanh sang nguy\xEAn v\u1EADt li\u1EC7u", b\u1EA5m "L\u1EADp phi\u1EBFu chuy\u1EC3n \u0111\u1ED5i"; ng\u01B0\u1EDDi kh\xE1c duy\u1EC7t; th\u1EE7 kho k\xFD nh\u1EADn.'],
+          before: ["C\xF3 quy\u1EC1n s\u1EEDa danh m\u1EE5c (Gi\xE1m \u0111\u1ED1c / qu\u1EA3n tr\u1ECB)."],
+          after: ["V\u1EADt t\u01B0 d\xF9ng \u0111\u01B0\u1EE3c trong BOM, c\u1EA5p v\u1EADt t\u01B0, mua h\xE0ng; n\xEAn \xE1nh x\u1EA1 m\xE3 MISA (11 \u2192 Xu\u1EA5t d\u1EEF li\u1EC7u k\u1EBF to\xE1n)."],
+          checklist: ["Kh\xF4ng t\u1EA1o tr\xF9ng m\xE3.", "Kh\xF4ng ng\u1EEBng d\xF9ng v\u1EADt t\u01B0 c\xF2n t\u1ED3n ho\u1EB7c \u0111ang trong BOM \u0111ang d\xF9ng (ph\u1EA7n m\u1EC1m ch\u1EB7n)."],
+          conditions: ["M\u1ECDi l\u1EA7n s\u1EEDa / x\xF3a / ng\u1EEBng d\xF9ng \u0111\u01B0\u1EE3c ghi nh\u1EADt k\xFD."],
+          related: ["san-pham", "cap-vat-tu", "dt-don-mua", "kt-xuat-misa", "gia-thanh"],
+          ui_terms: ["Th\xEAm nguy\xEAn v\u1EADt li\u1EC7u", "S\u1EEDa", "L\u01B0u thay \u0111\u1ED5i", "X\xF3a", "Ng\u1EEBng d\xF9ng", "D\xF9ng l\u1EA1i", "L\u1EADp phi\u1EBFu chuy\u1EC3n \u0111\u1ED5i", "Chuy\u1EC3n h\xE0ng kinh doanh sang nguy\xEAn v\u1EADt li\u1EC7u"]
+        }),
+        G("HD-03-02", "dm-btp", "03", "Danh m\u1EE5c b\xE1n th\xE0nh ph\u1EA9m", {
+          roles: ["giam_doc", "quan_ly_xuong", "ky_thuat", "quan_tri"],
+          purpose: "Khai b\xE1o h\xE0ng l\xE0m d\u1EDF c\xF3 m\xE3 ri\xEAng \u0111\u1EC3 d\xF9ng trong \u0111\u1ECBnh m\u1EE9c th\xE0nh ph\u1EA9m.",
+          steps: ["M\u1EDF 03 \u2192 Danh m\u1EE5c b\xE1n th\xE0nh ph\u1EA9m.", '\u0110i\u1EC1n m\xE3, t\xEAn (ghi r\xF5 \u0111\xE3 qua c\xF4ng \u0111o\u1EA1n n\xE0o), \u0111\u01A1n v\u1ECB \u2192 "Th\xEAm b\xE1n th\xE0nh ph\u1EA9m".', "S\u1EEDa / X\xF3a / Ng\u1EEBng d\xF9ng nh\u01B0 danh m\u1EE5c nguy\xEAn v\u1EADt li\u1EC7u."],
+          before: [],
+          after: ["D\xF9ng \u0111\u01B0\u1EE3c trong BOM."],
+          checklist: [],
+          conditions: [],
+          related: ["san-pham", "ban-thanh-pham"],
+          ui_terms: ["Th\xEAm b\xE1n th\xE0nh ph\u1EA9m"]
+        }),
+        G("HD-03-03", "dm-tp", "03", "Danh m\u1EE5c th\xE0nh ph\u1EA9m", {
+          roles: ALL,
+          purpose: "Xem th\xE0nh ph\u1EA9m s\u1EA3n xu\u1EA5t v\xE0 h\xE0ng kinh doanh; phi\xEAn b\u1EA3n BOM, quy c\xE1ch, quy chu\u1EA9n \u0111ang d\xF9ng.",
+          steps: ["M\u1EDF 03 \u2192 Danh m\u1EE5c th\xE0nh ph\u1EA9m.", 'C\u1ED9t "BOM \u0111ang d\xF9ng" b\xE1o \u0111\u1ECF "Ch\u01B0a c\xF3" n\u1EBFu th\xE0nh ph\u1EA9m ch\u01B0a c\xF3 \u0111\u1ECBnh m\u1EE9c.'],
+          before: [],
+          after: [],
+          checklist: [],
+          conditions: [],
+          related: ["san-pham", "dm-quy-cach", "dm-quy-chuan"],
+          ui_terms: ["Danh m\u1EE5c th\xE0nh ph\u1EA9m", "BOM \u0111ang d\xF9ng"]
+        }),
+        G("HD-03-04", "san-pham", "03", "\u0110\u1ECBnh m\u1EE9c s\u1EA3n ph\u1EA9m (BOM)", {
+          roles: ["giam_doc", "quan_ly_xuong", "ky_thuat"],
+          purpose: "L\u1EADp \u0111\u1ECBnh m\u1EE9c theo 1 b\u1ED9 (bao b\xEC theo 1 h\u1ED9p), qu\u1EA3n l\xFD phi\xEAn b\u1EA3n, ng\xE0y hi\u1EC7u l\u1EF1c, ng\u01B0\u1EDDi duy\u1EC7t.",
+          steps: ['M\u1EDF 03 \u2192 \u0110\u1ECBnh m\u1EE9c s\u1EA3n ph\u1EA9m (BOM), ch\u1ECDn SKU \u2192 "Xem BOM".', 'B\u1EA5m "T\u1EA1o phi\xEAn b\u1EA3n BOM m\u1EDBi": th\xEAm t\u1EEBng v\u1EADt t\u01B0, "T\xEDnh theo" 1 b\u1ED9 ho\u1EB7c 1 h\u1ED9p, l\u01B0\u1EE3ng d\xF9ng, hao h\u1EE5t, "Hi\u1EC7u l\u1EF1c t\u1EEB".', 'Ng\u01B0\u1EDDi kh\xE1c b\u1EA5m "Duy\u1EC7t BOM".', 'Khai b\xE1o quy c\xE1ch \u0111\xF3ng g\xF3i c\u1EE7a SKU \u1EDF khung "\u0110\u01A1n v\u1ECB & quy c\xE1ch \u0111\xF3ng g\xF3i".'],
+          before: ["V\u1EADt t\u01B0 \u0111\xE3 c\xF3 trong danh m\u1EE5c."],
+          after: ["L\u1EC7nh ph\xE1t h\xE0nh sau ng\xE0y hi\u1EC7u l\u1EF1c d\xF9ng BOM m\u1EDBi; l\u1EC7nh c\u0169 gi\u1EEF phi\xEAn b\u1EA3n c\u0169."],
+          checklist: ["Kh\xF4ng d\xF9ng BOM c\u1EA3 h\u1ED9p \u0111\u1EC3 quy\u1EBFt to\xE1n b\u1ED9 ch\u01B0a ho\xE0n thi\u1EC7n."],
+          conditions: ["Ng\u01B0\u1EDDi l\u1EADp BOM kh\xF4ng t\u1EF1 duy\u1EC7t."],
+          related: ["ke-hoach", "lenh-sx", "cap-vat-tu", "ban-thanh-pham", "gia-thanh", "kt-lenh"],
+          ui_terms: ["Xem BOM", "T\u1EA1o phi\xEAn b\u1EA3n BOM m\u1EDBi", "Duy\u1EC7t BOM", "T\xEDnh theo", "Hi\u1EC7u l\u1EF1c t\u1EEB"]
+        }),
+        G("HD-03-05", "dm-quy-cach", "03", "Quy c\xE1ch \u0111\xF3ng g\xF3i", {
+          roles: ["giam_doc", "quan_ly_xuong", "kho"],
+          purpose: "Khai b\xE1o h\u1ED9p 10, 20 b\u1ED9 ho\u1EB7c quy c\xE1ch kh\xE1c cho t\u1EEBng th\xE0nh ph\u1EA9m.",
+          steps: ["M\u1EDF 03 \u2192 Quy c\xE1ch \u0111\xF3ng g\xF3i.", 'Ch\u1ECDn th\xE0nh ph\u1EA9m, nh\u1EADp s\u1ED1 b\u1ED9 / h\u1ED9p, t\xEAn, ch\u1ECDn m\u1EB7c \u0111\u1ECBnh \u2192 "Th\xEAm quy c\xE1ch".'],
+          before: [],
+          after: ["L\u1EC7nh m\u1EDBi l\u1EA5y quy c\xE1ch m\u1EB7c \u0111\u1ECBnh; ph\u1EA7n m\u1EC1m t\u1EF1 \u0111\u1ED5i b\u1ED9 \u2194 h\u1ED9p."],
+          checklist: ["Kh\xF4ng l\xE0m tr\xF2n b\u1ED9 l\u1EBB th\xE0nh h\u1ED9p."],
+          conditions: [],
+          related: ["lenh-sx", "ban-thanh-pham", "nhap-tp"],
+          ui_terms: ["Th\xEAm quy c\xE1ch"]
+        }),
+        G("HD-03-06", "dm-quy-chuan", "03", "Quy chu\u1EA9n s\u1EA3n ph\u1EA9m", {
+          roles: ["ky_thuat", "qc", "giam_doc", "quan_ly_xuong"],
+          purpose: "Ti\xEAu ch\xED k\u1EF9 thu\u1EADt v\xE0 ki\u1EC3m tra ch\u1EA5t l\u01B0\u1EE3ng theo phi\xEAn b\u1EA3n.",
+          steps: ["M\u1EDF 03 \u2192 Quy chu\u1EA9n s\u1EA3n ph\u1EA9m.", 'Ch\u1ECDn th\xE0nh ph\u1EA9m, nh\u1EADp t\u1EEBng ti\xEAu ch\xED (gi\xE1 tr\u1ECB chu\u1EA9n, dung sai, c\xE1ch ki\u1EC3m) \u2192 "L\u1EADp phi\xEAn b\u1EA3n quy chu\u1EA9n".', 'Gi\xE1m \u0111\u1ED1c b\u1EA5m "Duy\u1EC7t phi\xEAn b\u1EA3n n\xE0y".'],
+          before: [],
+          after: ["QC d\xF9ng quy chu\u1EA9n \u0111ang \xE1p d\u1EE5ng khi nghi\u1EC7m thu."],
+          checklist: [],
+          conditions: ["Ng\u01B0\u1EDDi l\u1EADp kh\xE1c ng\u01B0\u1EDDi duy\u1EC7t."],
+          related: ["bao-cao-sl"],
+          ui_terms: ["L\u1EADp phi\xEAn b\u1EA3n quy chu\u1EA9n", "Duy\u1EC7t phi\xEAn b\u1EA3n n\xE0y"]
+        }),
+        G("HD-03-07", "dm-spm", "03", "Ph\xE1t tri\u1EC3n s\u1EA3n ph\u1EA9m m\u1EDBi", {
+          roles: ["ky_thuat", "quan_ly_xuong", "giam_doc"],
+          purpose: "Theo d\xF5i s\u1EA3n ph\u1EA9m m\u1EDBi t\u1EEB \xFD t\u01B0\u1EDFng, l\xE0m m\u1EABu, th\u1EED nghi\u1EC7m, ch\u1EDD duy\u1EC7t \u0111\u1EBFn chuy\u1EC3n s\u1EA3n xu\u1EA5t.",
+          steps: ['M\u1EDF 03 \u2192 Ph\xE1t tri\u1EC3n s\u1EA3n ph\u1EA9m m\u1EDBi, nh\u1EADp t\xEAn, nh\xF3m, h\u1EA1n \u2192 "T\u1EA1o d\u1EF1 \xE1n".', "B\u1EA5m n\xFAt b\u01B0\u1EDBc k\u1EBF ti\u1EBFp; d\u1EEBng ho\u1EB7c quay l\u1EA1i ph\u1EA3i ghi l\xFD do.", "Chuy\u1EC3n s\u1EA3n xu\u1EA5t: Gi\xE1m \u0111\u1ED1c nh\u1EADp m\xE3 th\xE0nh ph\u1EA9m \u0111\xE3 c\xF3 BOM duy\u1EC7t."],
+          before: [],
+          after: ["L\u1EADp k\u1EBF ho\u1EA1ch s\u1EA3n xu\u1EA5t th\u1EED nghi\u1EC7m."],
+          checklist: [],
+          conditions: ["Ng\u01B0\u1EDDi l\u1EADp d\u1EF1 \xE1n kh\xF4ng t\u1EF1 duy\u1EC7t chuy\u1EC3n s\u1EA3n xu\u1EA5t."],
+          related: ["dm-tp", "san-pham", "ke-hoach"],
+          ui_terms: ["T\u1EA1o d\u1EF1 \xE1n"]
+        }),
+        // ---------------- 04 / 05 / 06 ----------------
+        G("HD-04-01", "kho", "04", "Kho & v\u1EADt t\u01B0 s\u1EA3n xu\u1EA5t", {
+          roles: ["kho", "nhan_vien", "quan_ly_xuong", "ke_toan"],
+          purpose: "L\u1EADp phi\u1EBFu nh\u1EADp / xu\u1EA5t, k\xFD nh\u1EADn, x\u1EED l\xFD ch\xEAnh l\u1EC7ch; xem t\u1ED3n v\u1EADt t\u01B0 v\xE0 t\u1ED3n th\xE0nh ph\u1EA9m.",
+          steps: ["M\u1EDF 04. Kho & V\u1EADt t\u01B0 s\u1EA3n xu\u1EA5t.", 'Th\u1EE7 kho: "L\u1EADp phi\u1EBFu kho" (nh\u1EADp / xu\u1EA5t, ng\u01B0\u1EDDi nh\u1EADn kh\xE1c ng\u01B0\u1EDDi l\u1EADp).', 'Ng\u01B0\u1EDDi nh\u1EADn: b\u1EA5m "K\xFD nh\u1EADn" \u2014 nh\u1EADn \u0111\u1EE7 / thi\u1EBFu (ghi l\xFD do) / t\u1EEB ch\u1ED1i.', "Ch\xEAnh l\u1EC7ch: th\u1EE7 kho x\xE1c \u0111\u1ECBnh c\xF2n trong kho hay hao h\u1EE5t (ng\u01B0\u1EDDi nh\u1EADn kh\xF4ng t\u1EF1 x\u1EED l\xFD).", 'Tab "T\u1ED3n th\xE0nh ph\u1EA9m": t\u1ED3n theo phi\u1EBFu nh\u1EADp th\xE0nh ph\u1EA9m \u0111\xE3 x\xE1c nh\u1EADn, tr\u1EEB giao h\xE0ng / chuy\u1EC3n \u0111\u1ED5i.'],
+          before: [],
+          after: ["S\u1ED1 li\u1EC7u d\xF9ng cho nh\u1EADp xu\u1EA5t t\u1ED3n, gi\xE1 th\xE0nh, xu\u1EA5t MISA."],
+          checklist: ["K\xFD nh\u1EADn \u0111\xFAng s\u1ED1 th\u1EF1c nh\u1EADn."],
+          conditions: ["K\u1EF3 \u0111\xE3 kh\xF3a kh\xF4ng l\u1EADp / k\xFD phi\u1EBFu c\xF3 ng\xE0y trong k\u1EF3."],
+          related: ["cap-vat-tu", "nhap-tp", "kt-nxt", "kt-xuat-misa"],
+          ui_terms: ["L\u1EADp phi\u1EBFu kho", "K\xFD nh\u1EADn"]
+        }),
+        G("HD-05-01", "qc", "05", "Ch\u1EA5t l\u01B0\u1EE3ng & hao h\u1EE5t", {
+          roles: ["qc", "quan_ly_xuong"],
+          purpose: "Ph\xE2n h\u1EC7 ri\xEAng cho QC.",
+          steps: ['Hi\u1EC7n QC nghi\u1EC7m thu t\u1EA1i 02 \u2192 B\xE1o c\xE1o s\u1EA3n l\u01B0\u1EE3ng (n\xFAt "Nghi\u1EC7m thu") v\xE0 b\xE1o l\u1ED7i t\u1EA1i "G\u1EEDi b\xE1o l\u1ED7i".'],
+          before: [],
+          after: [],
+          checklist: [],
+          conditions: [],
+          related: ["bao-cao-sl"],
+          ui_terms: ["Nghi\u1EC7m thu", "G\u1EEDi b\xE1o l\u1ED7i"],
+          incomplete: "M\xE0n h\xECnh ri\xEAng c\u1EE7a nh\xF3m 05 ch\u01B0a tri\u1EC3n khai; nghi\u1EC7p v\u1EE5 QC \u0111ang th\u1EF1c hi\u1EC7n trong nh\xF3m 02."
+        }),
+        G("HD-06-01", "may-moc", "06", "K\u1EF9 thu\u1EADt & m\xE1y m\xF3c", {
+          roles: ["ky_thuat", "quan_ly_xuong"],
+          purpose: "Quy tr\xECnh, SOP, b\u1EA3o tr\xEC m\xE1y.",
+          steps: ["M\xE1y m\xF3c v\xE0 \u0111\u1ECBnh m\u1EE9c ca khai b\xE1o t\u1EA1i 12 \u2192 Danh m\u1EE5c n\u1EC1n v\xE0 nh\xF3m s\u1EA3n xu\u1EA5t."],
+          before: [],
+          after: [],
+          checklist: [],
+          conditions: [],
+          related: [],
+          ui_terms: [],
+          incomplete: "M\xE0n h\xECnh ri\xEAng c\u1EE7a nh\xF3m 06 ch\u01B0a tri\u1EC3n khai."
+        }),
+        // ---------------- 07. Nhân sự & Đào tạo ----------------
+        G("HD-07-01", "giao-viec", "07", "Nh\xE2n vi\xEAn & giao vi\u1EC7c", { roles: ALL, purpose: "Nh\u1EADn v\xE0 k\xFD nh\u1EADn nhi\u1EC7m v\u1EE5 \u0111\u01B0\u1EE3c giao.", steps: ["M\u1EDF 07 \u2192 Nh\xE2n vi\xEAn & giao vi\u1EC7c.", 'B\u1EA5m "K\xFD nh\u1EADn" nhi\u1EC7m v\u1EE5 c\u1EE7a m\xECnh (ch\u1EC9 ng\u01B0\u1EDDi nh\u1EADn \u0111\u01B0\u1EE3c k\xFD).'], before: [], after: [], checklist: [], conditions: [], related: ["phan-cong"], ui_terms: ["K\xFD nh\u1EADn"] }),
+        G("HD-07-02", "huong-dan", "07", "Trung t\xE2m h\u01B0\u1EDBng d\u1EABn s\u1EED d\u1EE5ng", {
+          roles: ALL,
+          fv: "V2.9",
+          purpose: "Tra c\u1EE9u to\xE0n b\u1ED9 h\u01B0\u1EDBng d\u1EABn hi\u1EC7n h\xE0nh theo nh\xF3m, m\xE0n h\xECnh, v\u1ECB tr\xED; xem l\u1ECBch s\u1EED phi\xEAn b\u1EA3n.",
+          steps: ["M\u1EDF 07 \u2192 Trung t\xE2m h\u01B0\u1EDBng d\u1EABn, g\xF5 t\u1EEB kh\xF3a ho\u1EB7c l\u1ECDc theo nh\xF3m / v\u1ECB tr\xED.", 'B\u1EA5m t\xEAn h\u01B0\u1EDBng d\u1EABn \u0111\u1EC3 xem; b\u1EA5m "M\u1EDF m\xE0n h\xECnh" \u0111\u1EC3 \u0111i t\u1EDBi \u0111\xFAng m\xE0n h\xECnh.', 'Tr\xEAn m\u1ECDi m\xE0n h\xECnh: b\u1EA5m n\xFAt "? H\u01B0\u1EDBng d\u1EABn" \u1EDF g\xF3c tr\xEAn \u0111\u1EC3 xem h\u01B0\u1EDBng d\u1EABn c\u1EE7a m\xE0n h\xECnh \u0111\xF3.', 'Ng\u01B0\u1EDDi c\xF3 quy\u1EC1n: "C\u1EADp nh\u1EADt h\u01B0\u1EDBng d\u1EABn" t\u1EA1o phi\xEAn b\u1EA3n m\u1EDBi; ng\u01B0\u1EDDi kh\xE1c "X\xE1c nh\u1EADn \u0111\xE3 ki\u1EC3m tra"; "Kh\xF4i ph\u1EE5c" phi\xEAn b\u1EA3n c\u0169 khi c\u1EA7n.'],
+          before: [],
+          after: [],
+          checklist: ['H\u01B0\u1EDBng d\u1EABn "ch\u1EDD ki\u1EC3m tra" v\u1EABn l\xE0 b\u1EA3n hi\u1EC7n h\xE0nh nh\u01B0ng c\u1EA7n qu\u1EA3n l\xFD x\xE1c nh\u1EADn.'],
+          conditions: ["Kh\xF4ng x\xF3a phi\xEAn b\u1EA3n c\u0169; kh\xF4i ph\u1EE5c t\u1EA1o phi\xEAn b\u1EA3n m\u1EDBi."],
+          related: ["huong-dan-vi-tri", "dao-tao", "thong-bao-thay-doi"],
+          ui_terms: ["M\u1EDF m\xE0n h\xECnh", "? H\u01B0\u1EDBng d\u1EABn", "C\u1EADp nh\u1EADt h\u01B0\u1EDBng d\u1EABn", "X\xE1c nh\u1EADn \u0111\xE3 ki\u1EC3m tra", "Kh\xF4i ph\u1EE5c"]
+        }),
+        G("HD-07-03", "huong-dan-vi-tri", "07", "H\u01B0\u1EDBng d\u1EABn theo v\u1ECB tr\xED", {
+          roles: ALL,
+          fv: "V2.9",
+          purpose: "Vi\u1EC7c h\u1EB1ng ng\xE0y, checklist v\xE0 c\xE1c m\xE0n h\xECnh c\u1EA7n d\xF9ng c\u1EE7a t\u1EEBng v\u1ECB tr\xED.",
+          steps: ["M\u1EDF 07 \u2192 H\u01B0\u1EDBng d\u1EABn theo v\u1ECB tr\xED, ch\u1ECDn v\u1ECB tr\xED (m\u1EB7c \u0111\u1ECBnh l\xE0 vai tr\xF2 \u0111ang d\xF9ng).", "L\xE0m theo checklist \u0111\u1EA7u ca / trong ca / cu\u1ED1i ca; b\u1EA5m t\u1EEBng m\xE0n h\xECnh \u0111\u1EC3 m\u1EDF h\u01B0\u1EDBng d\u1EABn chi ti\u1EBFt."],
+          before: [],
+          after: [],
+          checklist: [],
+          conditions: [],
+          related: ["huong-dan", "dao-tao"],
+          ui_terms: ["H\u01B0\u1EDBng d\u1EABn theo v\u1ECB tr\xED"]
+        }),
+        G("HD-07-04", "thong-bao-thay-doi", "07", "Th\xF4ng b\xE1o thay \u0111\u1ED5i & x\xE1c nh\u1EADn", {
+          roles: ALL,
+          fv: "V2.9",
+          purpose: "Nh\u1EADn th\xF4ng b\xE1o khi ch\u1EE9c n\u0103ng thay \u0111\u1ED5i; x\xE1c nh\u1EADn \u0111\xE3 \u0111\u1ECDc v\xE0 hi\u1EC3u; l\xE0m b\xE0i ki\u1EC3m tra khi \u0111\u01B0\u1EE3c y\xEAu c\u1EA7u.",
+          steps: ["M\u1EDF 07 \u2192 Th\xF4ng b\xE1o thay \u0111\u1ED5i (s\u1ED1 ch\u01B0a \u0111\u1ECDc hi\u1EC7n tr\xEAn \u0111\u1EA7u trang).", '\u0110\u1ECDc "Tr\u01B0\u1EDBc \u0111\xE2y", "T\u1EEB nay", "C\xE1ch l\xE0m", ng\xE0y \xE1p d\u1EE5ng; b\u1EA5m "Xem h\u01B0\u1EDBng d\u1EABn m\u1EDBi".', 'B\u1EA5m "T\xF4i \u0111\xE3 \u0111\u1ECDc v\xE0 hi\u1EC3u".', 'Th\xF4ng b\xE1o c\xF3 ki\u1EC3m tra: b\u1EA5m "L\xE0m b\xE0i ki\u1EC3m tra", tr\u1EA3 l\u1EDDi \u0111\xFAng h\u1EBFt m\u1EDBi "\u0110\u1EA1t ki\u1EC3m tra".', 'Qu\u1EA3n l\xFD: xem ti\u1EBFn \u0111\u1ED9 x\xE1c nh\u1EADn t\u1EEBng ng\u01B0\u1EDDi; b\u1EA5m "Y\xEAu c\u1EA7u h\u1ECDc l\u1EA1i" khi c\u1EA7n.'],
+          before: [],
+          after: [],
+          checklist: ["\u0110\u1ECDc th\xF4ng b\xE1o trong ng\xE0y \xE1p d\u1EE5ng."],
+          conditions: ['B\u1EA5m "\u0111\xE3 \u0111\u1ECDc" kh\xF4ng \u0111\u1ED3ng ngh\u0129a \u0111\xE3 th\xE0nh th\u1EA1o; k\u1EBFt qu\u1EA3 ki\u1EC3m tra ghi ri\xEAng.'],
+          related: ["huong-dan"],
+          ui_terms: ["Xem h\u01B0\u1EDBng d\u1EABn m\u1EDBi", "T\xF4i \u0111\xE3 \u0111\u1ECDc v\xE0 hi\u1EC3u", "L\xE0m b\xE0i ki\u1EC3m tra", "Y\xEAu c\u1EA7u h\u1ECDc l\u1EA1i"]
+        }),
+        G("HD-07-05", "dao-tao", "07", "T\xE0i li\u1EC7u \u0111\xE0o t\u1EA1o", {
+          roles: ALL,
+          fv: "V2.9",
+          purpose: "T\xE0i li\u1EC7u \u0111\xE0o t\u1EA1o theo v\u1ECB tr\xED, gh\xE9p t\u1EEB c\xE1c h\u01B0\u1EDBng d\u1EABn hi\u1EC7n h\xE0nh; in ho\u1EB7c l\u01B0u PDF.",
+          steps: ["M\u1EDF 07 \u2192 T\xE0i li\u1EC7u \u0111\xE0o t\u1EA1o, ch\u1ECDn v\u1ECB tr\xED.", 'B\u1EA5m "In / l\u01B0u PDF" \u0111\u1EC3 in ho\u1EB7c g\u1EEDi cho nh\xE2n vi\xEAn m\u1EDBi.'],
+          before: [],
+          after: [],
+          checklist: ["In l\u1EA1i t\xE0i li\u1EC7u sau m\u1ED7i l\u1EA7n c\xF3 th\xF4ng b\xE1o thay \u0111\u1ED5i."],
+          conditions: ["T\xE0i li\u1EC7u lu\xF4n l\u1EA5y phi\xEAn b\u1EA3n h\u01B0\u1EDBng d\u1EABn hi\u1EC7n h\xE0nh."],
+          related: ["huong-dan", "huong-dan-vi-tri"],
+          ui_terms: ["In / l\u01B0u PDF"]
+        }),
+        // ---------------- 08 ----------------
+        G("HD-08-01", "san-luong", "08", "S\u1EA3n l\u01B0\u1EE3ng & ti\u1EC1n c\xF4ng", {
+          roles: ["nhan_vien", "quan_ly_xuong", "giam_doc", "ke_toan"],
+          gv: 2,
+          change: "V2.7 b\u1EA3n ch\u1ED1t: 900\u0111/b\u1ED9 \u0111\u1EA1t QC, \u0111\xE3 g\u1ED3m bu\u1ED9c th\u1EBBo, \u0111\xF3ng h\u1ED9p, d\xE1n tem; \u0111\xF3ng h\u1ED9p kh\xF4ng t\xEDnh l\u1EA7n n\u1EEFa",
+          purpose: "Xem v\xE0 nghi\u1EC7m thu ti\u1EC1n c\xF4ng theo s\u1EA3n l\u01B0\u1EE3ng \u0111\u1EA1t QC; b\u1EA3ng \u0111\u01A1n gi\xE1 c\xF3 ng\xE0y hi\u1EC7u l\u1EF1c.",
+          steps: ["M\u1EDF 08. S\u1EA3n l\u01B0\u1EE3ng & Ti\u1EC1n c\xF4ng.", "Nh\xE2n vi\xEAn: xem ti\u1EC1n c\xF4ng c\u1EE7a m\xECnh (\u0111\xE3 duy\u1EC7t / ch\u1EDD).", 'Qu\u1EA3n l\xFD: b\u1EA5m "Duy\u1EC7t" ho\u1EB7c "Ch\u01B0a duy\u1EC7t" (ghi l\xFD do) t\u1EEBng d\xF2ng.', '\u0110\u1ED5i \u0111\u01A1n gi\xE1: nh\u1EADp nh\xF3m, c\xF4ng \u0111o\u1EA1n, \u0111\u01A1n gi\xE1, "Hi\u1EC7u l\u1EF1c t\u1EEB" \u2192 "\u0110\u1EC1 xu\u1EA5t \u0111\u01A1n gi\xE1"; ng\u01B0\u1EDDi kh\xE1c duy\u1EC7t.'],
+          before: ["B\xE1o c\xE1o s\u1EA3n l\u01B0\u1EE3ng \u0111\xE3 \u0111\u01B0\u1EE3c nghi\u1EC7m thu."],
+          after: ["Ti\u1EC1n c\xF4ng \u0111\xE3 duy\u1EC7t \u0111\u01B0a v\xE0o gi\xE1 th\xE0nh v\xE0 b\u1EA3ng ti\u1EC1n c\xF4ng xu\u1EA5t MISA."],
+          checklist: ["B\u1ED9 l\u1EBB v\u1EABn ghi c\xF4ng ngay (3 b\u1ED9 = 2.700\u0111).", "Kh\xF4ng t\u1EF1 tr\u1EEB ti\u1EC1n khi ch\u01B0a x\xE1c minh."],
+          conditions: ["Th\u1EBBo: 900\u0111/b\u1ED9 ho\xE0n thi\u1EC7n \u0111\u1EA1t QC (h\u1ED9p 10 = 9.000\u0111, h\u1ED9p 20 = 18.000\u0111).", "M\u1ED7i ch\u1EE9ng t\u1EEB ch\u1EC9 ghi c\xF4ng m\u1ED9t l\u1EA7n; ng\u01B0\u1EDDi l\xE0m kh\xF4ng t\u1EF1 duy\u1EC7t."],
+          related: ["bao-cao-sl", "ban-thanh-pham", "gia-thanh", "kt-lenh", "kt-xuat-misa"],
+          ui_terms: ["Duy\u1EC7t", "Ch\u01B0a duy\u1EC7t", "\u0110\u1EC1 xu\u1EA5t \u0111\u01A1n gi\xE1", "Hi\u1EC7u l\u1EF1c t\u1EEB"]
+        }),
+        // ---------------- 09. Đối tác & Gia công ----------------
+        G("HD-09-01", "dt-ncc", "09", "Nh\xE0 cung c\u1EA5p", {
+          roles: ["mua_hang", "ke_toan", "giam_doc"],
+          purpose: "Danh m\u1EE5c nh\xE0 cung c\u1EA5p (d\xF9ng chung danh m\u1EE5c \u0111\u1ED1i t\xE1c) v\xE0 s\u1ED1 ph\u1EA3i tr\u1EA3.",
+          steps: ['M\u1EDF 09 \u2192 Nh\xE0 cung c\u1EA5p, \u0111i\u1EC1n m\xE3, t\xEAn, m\xE3 s\u1ED1 thu\u1EBF, h\u1EA1n thanh to\xE1n \u2192 "Th\xEAm \u0111\u1ED1i t\xE1c".', 'B\u1EA5m s\u1ED1 "Ph\u1EA3i tr\u1EA3" \u0111\u1EC3 xem t\u1EEBng ch\u1EE9ng t\u1EEB.'],
+          before: [],
+          after: [],
+          checklist: ['\u0110\u1ED1i t\xE1c v\u1EEBa mua v\u1EEBa b\xE1n: ch\u1ECDn lo\u1EA1i "C\u1EA3 kh\xE1ch h\xE0ng v\xE0 nh\xE0 cung c\u1EA5p", kh\xF4ng t\u1EA1o hai m\xE3.'],
+          conditions: ["Tr\xF9ng m\xE3 s\u1ED1 thu\u1EBF b\u1ECB ch\u1EB7n."],
+          related: ["dt-don-mua", "kt-phai-tra", "kt-xuat-misa"],
+          ui_terms: ["Th\xEAm \u0111\u1ED1i t\xE1c"]
+        }),
+        G("HD-09-02", "dt-kh", "09", "Kh\xE1ch h\xE0ng", {
+          roles: ["kinh_doanh", "ke_toan", "giam_doc"],
+          purpose: "Danh m\u1EE5c kh\xE1ch h\xE0ng (d\xF9ng chung danh m\u1EE5c \u0111\u1ED1i t\xE1c) v\xE0 s\u1ED1 ph\u1EA3i thu.",
+          steps: ['M\u1EDF 09 \u2192 Kh\xE1ch h\xE0ng, \u0111i\u1EC1n th\xF4ng tin \u2192 "Th\xEAm \u0111\u1ED1i t\xE1c". Kh\xE1ch OEM ch\u1ECDn "Kh\xE1ch OEM".'],
+          before: [],
+          after: [],
+          checklist: [],
+          conditions: [],
+          related: ["dt-giao-hang", "kt-phai-thu"],
+          ui_terms: ["Th\xEAm \u0111\u1ED1i t\xE1c"]
+        }),
+        G("HD-09-03", "dt-de-nghi-mua", "09", "\u0110\u1EC1 ngh\u1ECB mua h\xE0ng", {
+          roles: ["quan_ly_xuong", "kho", "mua_hang", "giam_doc"],
+          purpose: "B\u1ED9 ph\u1EADn \u0111\u1EC1 ngh\u1ECB mua v\u1EADt t\u01B0; ng\u01B0\u1EDDi c\xF3 th\u1EA9m quy\u1EC1n duy\u1EC7t.",
+          steps: ['M\u1EDF 09 \u2192 \u0110\u1EC1 ngh\u1ECB mua h\xE0ng, ghi l\xFD do, ng\xE0y c\u1EA7n, l\u1EC7nh (n\u1EBFu c\xF3), th\xEAm t\u1EEBng v\u1EADt t\u01B0 \u2192 "G\u1EEDi \u0111\u1EC1 ngh\u1ECB mua".', 'Gi\xE1m \u0111\u1ED1c b\u1EA5m "Duy\u1EC7t" ho\u1EB7c "T\u1EEB ch\u1ED1i".'],
+          before: [],
+          after: ["Mua h\xE0ng l\u1EADp \u0111\u01A1n mua t\u1EEB \u0111\u1EC1 ngh\u1ECB \u0111\xE3 duy\u1EC7t."],
+          checklist: [],
+          conditions: ["Ng\u01B0\u1EDDi \u0111\u1EC1 ngh\u1ECB kh\xF4ng t\u1EF1 duy\u1EC7t."],
+          related: ["dt-don-mua", "ke-hoach"],
+          ui_terms: ["G\u1EEDi \u0111\u1EC1 ngh\u1ECB mua"]
+        }),
+        G("HD-09-04", "dt-don-mua", "09", "\u0110\u01A1n mua h\xE0ng", {
+          roles: ["mua_hang", "kho", "giam_doc", "ke_toan"],
+          purpose: "\u0110\u1EB7t h\xE0ng nh\xE0 cung c\u1EA5p, nh\u1EADn h\xE0ng, nh\u1EADp kho; c\xF4ng n\u1EE3 ph\u1EA3i tr\u1EA3 t\u1EF1 ghi.",
+          steps: ['M\u1EDF 09 \u2192 \u0110\u01A1n mua h\xE0ng, ch\u1ECDn nh\xE0 cung c\u1EA5p, kho nh\u1EADn, \u0111\u1EC1 ngh\u1ECB mua (n\u1EBFu c\xF3), c\xE1c d\xF2ng h\xE0ng \u2192 "L\u1EADp \u0111\u01A1n mua".', 'Gi\xE1m \u0111\u1ED1c b\u1EA5m "Duy\u1EC7t".', 'H\xE0ng v\u1EC1: b\u1EA5m "H\xE0ng v\u1EC1", nh\u1EADp s\u1ED1 v\u1EC1, s\u1ED1 h\xF3a \u0111\u01A1n \u2192 "L\u1EADp phi\u1EBFu nh\u1EADp (th\u1EE7 kho k\xFD)".', "Th\u1EE7 kho k\xFD s\u1ED1 th\u1EF1c nh\u1EADn \u1EDF 04. Kho \u2192 c\xF4ng n\u1EE3 ph\u1EA3i tr\u1EA3 ghi theo s\u1ED1 th\u1EF1c nh\u1EADn."],
+          before: ["Nh\xE0 cung c\u1EA5p c\xF3 trong danh m\u1EE5c."],
+          after: ["K\u1EBF to\xE1n theo d\xF5i ph\u1EA3i tr\u1EA3 \u1EDF 11 \u2192 C\xF4ng n\u1EE3 ph\u1EA3i tr\u1EA3."],
+          checklist: ["Kh\xF4ng nh\u1EADn v\u01B0\u1EE3t s\u1ED1 \u0111\u1EB7t (ph\u1EA7n m\u1EC1m ch\u1EB7n)."],
+          conditions: ["Ng\u01B0\u1EDDi l\u1EADp \u0111\u01A1n kh\xF4ng t\u1EF1 duy\u1EC7t."],
+          related: ["dt-ncc", "kho", "kt-phai-tra", "kt-nxt", "kt-xuat-misa"],
+          ui_terms: ["L\u1EADp \u0111\u01A1n mua", "H\xE0ng v\u1EC1", "L\u1EADp phi\u1EBFu nh\u1EADp (th\u1EE7 kho k\xFD)"]
+        }),
+        G("HD-09-05", "dt-giao-hang", "09", "Giao h\xE0ng", {
+          roles: ["kinh_doanh", "kho", "ke_toan"],
+          purpose: "Xu\u1EA5t b\xE1n th\xE0nh ph\u1EA9m cho kh\xE1ch; c\xF4ng n\u1EE3 ph\u1EA3i thu t\u1EF1 ghi; ghi nghi\u1EC7m thu.",
+          steps: ['M\u1EDF 09 \u2192 Giao h\xE0ng, ch\u1ECDn kh\xE1ch, kho, h\u1EE3p \u0111\u1ED3ng, c\xE1c d\xF2ng h\xE0ng (ch\u1EC9 h\xE0ng kh\u1EA3 d\u1EE5ng) \u2192 "L\u1EADp phi\u1EBFu giao h\xE0ng".', 'Th\u1EE7 kho b\u1EA5m "X\xE1c nh\u1EADn xu\u1EA5t kho".', 'Kinh doanh b\u1EA5m "Ghi nghi\u1EC7m thu" khi kh\xE1ch nh\u1EADn \u0111\u1EE7.'],
+          before: ["Th\xE0nh ph\u1EA9m \u0111\xE3 nh\u1EADp kho (b\u1ED9 ch\u1EDD \u0111\xF3ng h\u1ED9p kh\xF4ng b\xE1n \u0111\u01B0\u1EE3c)."],
+          after: ["K\u1EBF to\xE1n theo d\xF5i ph\u1EA3i thu."],
+          checklist: [],
+          conditions: ["Ng\u01B0\u1EDDi l\u1EADp phi\u1EBFu kh\xF4ng t\u1EF1 x\xE1c nh\u1EADn xu\u1EA5t."],
+          related: ["nhap-tp", "kho", "kt-phai-thu", "kt-nxt", "kt-xuat-misa"],
+          ui_terms: ["L\u1EADp phi\u1EBFu giao h\xE0ng", "X\xE1c nh\u1EADn xu\u1EA5t kho", "Ghi nghi\u1EC7m thu"]
+        }),
+        G("HD-09-06", "dt-cong-no", "09", "C\xF4ng n\u1EE3 \u0111\u1ED1i t\xE1c", {
+          roles: ["ke_toan", "giam_doc", "mua_hang", "kinh_doanh"],
+          purpose: "Ph\u1EA3i thu, ph\u1EA3i tr\u1EA3 theo ch\u1EE9ng t\u1EEB g\u1ED1c.",
+          steps: ['M\u1EDF 09 \u2192 C\xF4ng n\u1EE3 \u0111\u1ED1i t\xE1c, b\u1EA5m "Chi ti\u1EBFt" \u0111\u1EC3 xem t\u1EEBng ch\u1EE9ng t\u1EEB.', 'K\u1EBF to\xE1n: ghi thanh to\xE1n / s\u1ED1 d\u01B0 \u0111\u1EA7u k\u1EF3 / \u0111i\u1EC1u ch\u1EC9nh \u2192 "Ghi nh\u1EADn".'],
+          before: [],
+          after: [],
+          checklist: ["\u0110i\u1EC1u ch\u1EC9nh ph\u1EA3i ghi l\xFD do."],
+          conditions: ["Kh\xF4ng s\u1EEDa ch\u1EE9ng t\u1EEB c\u0169; h\u1EA1ch to\xE1n ti\u1EC1n v\u1EABn tr\xEAn MISA."],
+          related: ["kt-phai-thu", "kt-phai-tra"],
+          ui_terms: ["Chi ti\u1EBFt", "Ghi nh\u1EADn"]
+        }),
+        G("HD-09-07", "oem", "09", "Th\u01B0\u01A1ng hi\u1EC7u & OEM", {
+          roles: ["giam_doc", "kinh_doanh"],
+          purpose: "V\u0103n b\u1EB1ng, h\u1EE3p \u0111\u1ED3ng OEM, duy\u1EC7t m\u1EABu, b\xE1o gi\xE1, ti\u1EBFn \u0111\u1ED9, giao h\xE0ng.",
+          steps: ["Kh\xE1ch OEM khai b\xE1o \u1EDF 09 \u2192 Kh\xE1ch h\xE0ng; l\u1EC7nh OEM l\u1EADp t\u1EA1i 02 \u2192 L\u1EC7nh s\u1EA3n xu\u1EA5t (lo\u1EA1i OEM)."],
+          before: [],
+          after: [],
+          checklist: [],
+          conditions: [],
+          related: ["dt-kh", "lenh-sx"],
+          ui_terms: [],
+          incomplete: "M\xE0n h\xECnh ri\xEAng cho v\u0103n b\u1EB1ng, h\u1EE3p \u0111\u1ED3ng OEM, duy\u1EC7t m\u1EABu, b\xE1o gi\xE1 ch\u01B0a tri\u1EC3n khai."
+        }),
+        // ---------------- 10 / 11 ----------------
+        G("HD-10-01", "gia-thanh", "10", "Gi\xE1 th\xE0nh theo l\u1EC7nh s\u1EA3n xu\u1EA5t", {
+          roles: ["ke_toan", "giam_doc"],
+          purpose: "Gi\xE1 th\xE0nh \u0111\u1ECBnh m\u1EE9c \u2013 th\u1EF1c t\u1EBF \u2013 ch\xEAnh l\u1EC7ch theo l\u1EC7nh.",
+          steps: ["M\u1EDF 10. Gi\xE1 th\xE0nh & Gi\xE1 b\xE1n, ch\u1ECDn k\u1EF3.", 'B\u1EA5m "H\u1ED3 s\u01A1" \u0111\u1EC3 xem chi ti\u1EBFt l\u1EC7nh.'],
+          before: [],
+          after: [],
+          checklist: [],
+          conditions: ["Ch\xEAnh l\u1EC7ch ch\u1EC9 k\u1EBFt lu\u1EADn khi l\u1EC7nh quy\u1EBFt to\xE1n."],
+          related: ["kt-chi-phi", "kt-do-dang"],
+          ui_terms: ["H\u1ED3 s\u01A1"],
+          incomplete: "Ph\u1EA7n x\xE2y d\u1EF1ng gi\xE1 b\xE1n ch\u01B0a tri\u1EC3n khai."
+        }),
+        G("HD-11-01", "kt-lenh", "11", "\u0110\u1ED1i chi\u1EBFu l\u1EC7nh s\u1EA3n xu\u1EA5t", {
+          roles: ["ke_toan", "giam_doc"],
+          purpose: "Ki\u1EC3m tra t\u1EEBng l\u1EC7nh: v\u1EADt t\u01B0 th\u1EF1c xu\u1EA5t vs \u0111\u1ECBnh m\u1EE9c, ti\u1EC1n c\xF4ng vs s\u1EA3n l\u01B0\u1EE3ng, nh\u1EADp kho vs \u0111\u1EA1t QC; xem h\u1ED3 s\u01A1 \u0111\u1EA7y \u0111\u1EE7.",
+          steps: ["M\u1EDF 11 \u2192 \u0110\u1ED1i chi\u1EBFu l\u1EC7nh s\u1EA3n xu\u1EA5t, ch\u1ECDn k\u1EF3, nh\xF3m, s\u1EA3n ph\u1EA9m, h\u1EE3p \u0111\u1ED3ng.", 'D\xF2ng "Kh\u1EDBp" / c\xF3 c\u1EA3nh b\xE1o: r\xEA chu\u1ED9t \u0111\u1EC3 xem l\xFD do.', 'B\u1EA5m "H\u1ED3 s\u01A1 l\u1EC7nh" \u0111\u1EC3 xem BOM \xE1p d\u1EE5ng, phi\u1EBFu xu\u1EA5t (ng\xE0y k\xFD nh\u1EADn), s\u1EA3n l\u01B0\u1EE3ng, QC, ti\u1EC1n c\xF4ng, nh\u1EADp kho, gi\xE1 th\xE0nh.'],
+          before: [],
+          after: [],
+          checklist: ["\u0110\u1ED1i chi\u1EBFu tr\u01B0\u1EDBc khi kh\xF3a k\u1EF3."],
+          conditions: ["Ng\xE0y ch\u1EE9ng t\u1EEB l\u1EA5y theo ng\xE0y th\u1EF1c t\u1EBF ph\xE1t sinh, kh\xF4ng l\u1EA5y ng\xE0y l\u1EADp l\u1EC7nh."],
+          related: ["lenh-sx", "gia-thanh"],
+          ui_terms: ["H\u1ED3 s\u01A1 l\u1EC7nh"]
+        }),
+        G("HD-11-02", "kt-nxt", "11", "\u0110\u1ED1i chi\u1EBFu nh\u1EADp xu\u1EA5t t\u1ED3n", {
+          roles: ["ke_toan", "kho", "giam_doc"],
+          purpose: "T\u1ED3n \u0111\u1EA7u \u2013 nh\u1EADp \u2013 xu\u1EA5t \u2013 t\u1ED3n cu\u1ED1i v\u1EADt t\u01B0 v\xE0 th\xE0nh ph\u1EA9m theo k\u1EF3.",
+          steps: ["M\u1EDF 11 \u2192 \u0110\u1ED1i chi\u1EBFu nh\u1EADp xu\u1EA5t t\u1ED3n, ch\u1ECDn k\u1EF3.", 'B\u1EA5m "Ch\u1EE9ng t\u1EEB" \u0111\u1EC3 xem t\u1EEBng phi\u1EBFu c\u1EE7a v\u1EADt t\u01B0.'],
+          before: [],
+          after: [],
+          checklist: [],
+          conditions: ["Ch\u1EC9 t\xEDnh phi\u1EBFu \u0111\xE3 k\xFD nh\u1EADn."],
+          related: ["kho"],
+          ui_terms: ["Ch\u1EE9ng t\u1EEB"]
+        }),
+        G("HD-11-03", "kt-chi-phi", "11", "T\u1EADp h\u1EE3p chi ph\xED s\u1EA3n xu\u1EA5t", {
+          roles: ["ke_toan", "giam_doc"],
+          purpose: "Chi ph\xED theo kho\u1EA3n m\u1EE5c v\xE0 theo l\u1EC7nh (l\u0169y k\u1EBF \u0111\u1EBFn h\u1EBFt k\u1EF3).",
+          steps: ["M\u1EDF 11 \u2192 T\u1EADp h\u1EE3p chi ph\xED s\u1EA3n xu\u1EA5t, ch\u1ECDn k\u1EF3.", 'B\u1EA5m "H\u1ED3 s\u01A1" \u0111\u1EC3 xem chi ti\u1EBFt l\u1EC7nh.'],
+          before: ["Ph\xE2n b\u1ED5 chi ph\xED chung c\u1EE7a k\u1EF3."],
+          after: [],
+          checklist: [],
+          conditions: ["V\u1EADt t\u01B0 ph\u1EE5: t\u1EA1m t\xEDnh / ch\u01B0a x\xE1c \u0111\u1ECBnh khi ch\u01B0a \u0111\u1EE7 d\u1EEF li\u1EC7u, kh\xF4ng coi l\xE0 0."],
+          related: ["kt-do-dang", "kt-phan-bo"],
+          ui_terms: ["H\u1ED3 s\u01A1"]
+        }),
+        G("HD-11-04", "kt-do-dang", "11", "Chi ph\xED s\u1EA3n xu\u1EA5t d\u1EDF dang", {
+          roles: ["ke_toan", "giam_doc"],
+          purpose: "D\u1EDF dang cu\u1ED1i k\u1EF3 v\xE0 ph\u1EA7n \u0111\xE3 chuy\u1EC3n th\xE0nh ph\u1EA9m.",
+          steps: ["M\u1EDF 11 \u2192 Chi ph\xED s\u1EA3n xu\u1EA5t d\u1EDF dang, ch\u1ECDn k\u1EF3."],
+          before: [],
+          after: [],
+          checklist: [],
+          conditions: ["S\u1EA3n l\u01B0\u1EE3ng t\u01B0\u01A1ng \u0111\u01B0\u01A1ng: b\u1ED9 \u0111ang d\u1EDF t\xEDnh 50%."],
+          related: ["kt-chi-phi"],
+          ui_terms: ["Chi ph\xED s\u1EA3n xu\u1EA5t d\u1EDF dang"]
+        }),
+        G("HD-11-05", "kt-phan-bo", "11", "Ph\xE2n b\u1ED5 chi ph\xED", {
+          roles: ["ke_toan"],
+          purpose: "Ph\xE2n b\u1ED5 \u0111i\u1EC7n n\u01B0\u1EDBc, kh\u1EA5u hao, chi ph\xED chung cho c\xE1c l\u1EC7nh.",
+          steps: ['M\u1EDF 11 \u2192 Ph\xE2n b\u1ED5 chi ph\xED, nh\u1EADp k\u1EF3, lo\u1EA1i, s\u1ED1 ti\u1EC1n, ti\xEAu th\u1EE9c \u2192 "Th\xEAm kho\u1EA3n chi ph\xED".', 'B\u1EA5m "Xem & ph\xE2n b\u1ED5" \u2192 "X\xE1c nh\u1EADn ph\xE2n b\u1ED5".', 'Sai: "H\u1EE7y ph\xE2n b\u1ED5" (ghi l\xFD do) khi k\u1EF3 ch\u01B0a kh\xF3a.'],
+          before: [],
+          after: [],
+          checklist: [],
+          conditions: ["Kh\xF4ng ph\xE2n b\u1ED5 hai l\u1EA7n."],
+          related: ["kt-chi-phi", "ky-ke-toan"],
+          ui_terms: ["Th\xEAm kho\u1EA3n chi ph\xED", "Xem & ph\xE2n b\u1ED5", "X\xE1c nh\u1EADn ph\xE2n b\u1ED5", "H\u1EE7y ph\xE2n b\u1ED5"]
+        }),
+        G("HD-11-06", "kt-phai-thu", "11", "C\xF4ng n\u1EE3 ph\u1EA3i thu", { roles: ["ke_toan", "giam_doc"], purpose: "Ph\u1EA3i thu theo kh\xE1ch h\xE0ng v\xE0 ch\u1EE9ng t\u1EEB.", steps: ['M\u1EDF 11 \u2192 C\xF4ng n\u1EE3 ph\u1EA3i thu; "Chi ti\u1EBFt" xem ch\u1EE9ng t\u1EEB; "Ghi nh\u1EADn" khi kh\xE1ch tr\u1EA3.'], before: [], after: [], checklist: [], conditions: [], related: ["dt-giao-hang"], ui_terms: ["Chi ti\u1EBFt", "Ghi nh\u1EADn"] }),
+        G("HD-11-07", "kt-phai-tra", "11", "C\xF4ng n\u1EE3 ph\u1EA3i tr\u1EA3", { roles: ["ke_toan", "giam_doc"], purpose: "Ph\u1EA3i tr\u1EA3 theo nh\xE0 cung c\u1EA5p v\xE0 ch\u1EE9ng t\u1EEB.", steps: ['M\u1EDF 11 \u2192 C\xF4ng n\u1EE3 ph\u1EA3i tr\u1EA3; "Chi ti\u1EBFt"; "Ghi nh\u1EADn" khi tr\u1EA3 ti\u1EC1n.'], before: [], after: [], checklist: [], conditions: [], related: ["dt-don-mua"], ui_terms: ["Chi ti\u1EBFt", "Ghi nh\u1EADn"] }),
+        G("HD-11-08", "kt-doi-chieu-misa", "11", "\u0110\u1ED1i chi\u1EBFu MISA", {
+          roles: ["ke_toan"],
+          purpose: "Ghi k\u1EBFt qu\u1EA3 \u0111\u1ED1i chi\u1EBFu t\u1EEBng ch\u1EE9ng t\u1EEB \u0111\xE3 chuy\u1EC3n sang MISA.",
+          steps: ["M\u1EDF 11 \u2192 \u0110\u1ED1i chi\u1EBFu MISA, l\u1ECDc tr\u1EA1ng th\xE1i.", 'B\u1EA5m "Kh\u1EDBp" ho\u1EB7c "C\xF3 ch\xEAnh l\u1EC7ch" (ghi s\u1ED1 MISA, s\u1ED1 ERP, nguy\xEAn nh\xE2n).'],
+          before: ["\u0110\xE3 xu\u1EA5t d\u1EEF li\u1EC7u sang MISA."],
+          after: [],
+          checklist: [],
+          conditions: ["Ch\u1EC9 ghi k\u1EBFt qu\u1EA3, kh\xF4ng t\u1EF1 s\u1EEDa s\u1ED1 li\u1EC7u."],
+          related: ["kt-xuat-misa"],
+          ui_terms: ["Kh\u1EDBp", "C\xF3 ch\xEAnh l\u1EC7ch"]
+        }),
+        G("HD-11-09", "kt-xuat-misa", "11", "Xu\u1EA5t d\u1EEF li\u1EC7u k\u1EBF to\xE1n (MISA)", {
+          roles: ["ke_toan"],
+          purpose: "Xu\u1EA5t Excel theo m\u1EABu nh\u1EADp li\u1EC7u MISA; \xE1nh x\u1EA1 m\xE3 ERP \u2194 MISA.",
+          steps: ["M\u1EDF 11 \u2192 Xu\u1EA5t d\u1EEF li\u1EC7u k\u1EBF to\xE1n, ch\u1ECDn k\u1EF3 v\xE0 lo\u1EA1i ch\u1EE9ng t\u1EEB.", 'Ki\u1EC3m tra d\xF2ng "Ch\u01B0a \xE1nh x\u1EA1"; khai b\xE1o \u1EDF "B\u1EA3ng \xE1nh x\u1EA1 m\xE3 ERP \u2194 MISA" \u2192 "L\u01B0u \xE1nh x\u1EA1".', 'B\u1EA5m "Xu\u1EA5t Excel \u2026 d\xF2ng ch\u01B0a chuy\u1EC3n"; ch\u1EE9ng t\u1EEB chuy\u1EC3n tr\u1EA1ng th\xE1i "\u0110\xE3 chuy\u1EC3n".', 'C\u1EA7n file l\u1EA1i: "T\u1EA3i l\u1EA1i file" \u1EDF l\xF4 \u0111\xE3 xu\u1EA5t.'],
+          before: [],
+          after: ["Nh\u1EADp file v\xE0o MISA, sau \u0111\xF3 \u0111\u1ED1i chi\u1EBFu t\u1EA1i 11 \u2192 \u0110\u1ED1i chi\u1EBFu MISA."],
+          checklist: ["\u0110\u1ED1i chi\u1EBFu c\u1ED9t v\u1EDBi m\u1EABu c\u1EE7a phi\xEAn b\u1EA3n MISA \u0111ang d\xF9ng."],
+          conditions: ["Ch\u1EE9ng t\u1EEB \u0111\xE3 chuy\u1EC3n kh\xF4ng xu\u1EA5t l\u1EA1i."],
+          related: ["kt-doi-chieu-misa", "dm-nvl"],
+          ui_terms: ["L\u01B0u \xE1nh x\u1EA1", "T\u1EA3i l\u1EA1i file", "B\u1EA3ng \xE1nh x\u1EA1 m\xE3 ERP \u2194 MISA"],
+          incomplete: "K\u1EBFt n\u1ED1i t\u1EF1 \u0111\u1ED9ng qua API ch\u01B0a tri\u1EC3n khai (ch\u1EDD t\xE0i li\u1EC7u k\u1EF9 thu\u1EADt MISA). C\u1ED9t Excel c\u1EA7n \u0111\u1ED1i chi\u1EBFu v\u1EDBi m\u1EABu th\u1EADt c\u1EE7a c\xF4ng ty."
+        }),
+        G("HD-11-10", "ky-ke-toan", "11", "Kh\xF3a k\u1EF3 d\u1EEF li\u1EC7u", {
+          roles: ["ke_toan", "giam_doc"],
+          purpose: "Ki\u1EC3m tra vi\u1EC7c t\u1ED3n \u0111\u1ECDng v\xE0 kh\xF3a k\u1EF3.",
+          steps: ["M\u1EDF 11 \u2192 Kh\xF3a k\u1EF3 d\u1EEF li\u1EC7u, ch\u1ECDn k\u1EF3, xem khung ki\u1EC3m tra (phi\u1EBFu ch\u1EDD k\xFD, ti\u1EC1n c\xF4ng ch\u1EDD duy\u1EC7t, ch\u01B0a ph\xE2n b\u1ED5, ch\u01B0a chuy\u1EC3n MISA).", 'B\u1EA5m "Kh\xF3a k\u1EF3". M\u1EDF l\u1EA1i: "M\u1EDF l\u1EA1i k\u1EF3" (ghi l\xFD do).'],
+          before: ["X\u1EED l\xFD h\u1EBFt vi\u1EC7c t\u1ED3n \u0111\u1ECDng."],
+          after: [],
+          checklist: [],
+          conditions: ["K\u1EF3 \u0111\xE3 kh\xF3a kh\xF4ng ghi / s\u1EEDa ch\u1EE9ng t\u1EEB c\xF3 ng\xE0y trong k\u1EF3."],
+          related: ["kt-phan-bo", "kt-xuat-misa"],
+          ui_terms: ["Kh\xF3a k\u1EF3", "M\u1EDF l\u1EA1i k\u1EF3"]
+        }),
+        // ---------------- 12 ----------------
+        G("HD-12-01", "danh-muc", "12", "Danh m\u1EE5c n\u1EC1n", {
+          roles: ["quan_tri", "giam_doc"],
+          purpose: "B\u1ED9 ph\u1EADn, \u0111\u1ECBa \u0111i\u1EC3m, kho, th\u01B0\u01A1ng hi\u1EC7u, \u0111\u1ED1i t\xE1c, nh\xF3m s\u1EA3n xu\u1EA5t, m\xE1y m\xF3c.",
+          steps: ['M\u1EDF 12 \u2192 Danh m\u1EE5c n\u1EC1n, ch\u1ECDn danh m\u1EE5c, "Th\xEAm m\u1EDBi" ho\u1EB7c s\u1EEDa d\xF2ng.'],
+          before: [],
+          after: [],
+          checklist: [],
+          conditions: ["Kh\xF4ng x\xF3a c\u1EE9ng, ch\u1EC9 ng\u1EEBng s\u1EED d\u1EE5ng."],
+          related: [],
+          ui_terms: ["Th\xEAm m\u1EDBi"]
+        }),
+        G("HD-12-02", "tai-khoan", "12", "T\xE0i kho\u1EA3n & ph\xE2n quy\u1EC1n", {
+          roles: ["quan_tri"],
+          purpose: "T\u1EA1o ng\u01B0\u1EDDi d\xF9ng, c\u1EA5p vai tr\xF2 v\xE0 ph\u1EA1m vi.",
+          steps: ['M\u1EDF 12 \u2192 T\xE0i kho\u1EA3n & ph\xE2n quy\u1EC1n, "T\u1EA1o t\xE0i kho\u1EA3n" (m\u1EADt kh\u1EA9u t\u1EA1m, b\u1EAFt \u0111\u1ED5i l\u1EA7n \u0111\u1EA7u).', "C\u1EA5p vai tr\xF2, ph\u1EA1m vi x\u01B0\u1EDFng / nh\xF3m / kho, th\u1EDDi h\u1EA1n."],
+          before: [],
+          after: [],
+          checklist: [],
+          conditions: [],
+          related: [],
+          ui_terms: ["T\u1EA1o t\xE0i kho\u1EA3n"]
+        }),
+        G("HD-12-03", "uy-quyen", "12", "\u1EE6y quy\u1EC1n ph\xEA duy\u1EC7t", { roles: ["giam_doc", "truong_phong"], purpose: "Giao quy\u1EC1n duy\u1EC7t c\xF3 th\u1EDDi h\u1EA1n.", steps: ['M\u1EDF 12 \u2192 \u1EE6y quy\u1EC1n ph\xEA duy\u1EC7t, "T\u1EA1o \u1EE7y quy\u1EC1n".'], before: [], after: [], checklist: [], conditions: [], related: [], ui_terms: ["T\u1EA1o \u1EE7y quy\u1EC1n"] }),
+        G("HD-12-04", "nhat-ky", "12", "Nh\u1EADt k\xFD ki\u1EC3m so\xE1t", { roles: ["quan_tri", "giam_doc", "ke_toan"], purpose: "L\u1ECBch s\u1EED m\u1ECDi thao t\xE1c; kh\xF4ng s\u1EEDa, kh\xF4ng x\xF3a \u0111\u01B0\u1EE3c.", steps: ["M\u1EDF 12 \u2192 Nh\u1EADt k\xFD ki\u1EC3m so\xE1t, l\u1ECDc theo ng\u01B0\u1EDDi, th\u1EDDi gian, \u0111\u1ED1i t\u01B0\u1EE3ng."], before: [], after: [], checklist: [], conditions: [], related: [], ui_terms: ["Nh\u1EADt k\xFD ki\u1EC3m so\xE1t"] })
+      ];
+      var ROLE_GUIDES = {
+        nhan_vien: { day: ['\u0110\u1EA7u ca: xem 02 \u2192 Ph\xE2n c\xF4ng s\u1EA3n xu\u1EA5t, b\u1EA5m "Nh\u1EADn vi\u1EC7c".', "K\xFD nh\u1EADn v\u1EADt t\u01B0 \u0111\u01B0\u1EE3c giao (04. Kho), ki\u1EC3m \u0111\xFAng s\u1ED1 th\u1EF1c nh\u1EADn."], shift: ["L\xE0m theo SOP / video c\u1EE7a c\xF4ng \u0111o\u1EA1n.", "B\xE1o l\u1ED7i ngay khi ph\xE1t hi\u1EC7n (G\u1EEDi b\xE1o l\u1ED7i)."], end: ["B\xE1o c\xE1o s\u1EA3n l\u01B0\u1EE3ng theo s\u1ED1 b\u1ED9 th\u1EF1c t\u1EBF; ghi v\u1EADt t\u01B0 c\xF2n gi\u1EEF / tr\u1EA3 l\u1EA1i.", 'H\xE0ng l\xE0m d\u1EDF: "L\xE0m ti\u1EBFp ca / ng\xE0y sau" ho\u1EB7c b\xE0n giao c\xF3 k\xFD nh\u1EADn.'], screens: ["phan-cong", "kho", "bao-cao-sl", "ban-thanh-pham", "san-luong", "thong-bao-thay-doi"] },
+        quan_ly_xuong: { day: ["Xem B\u1EA3ng \u0111i\u1EC1u h\xE0nh v\xE0 c\u1EA3nh b\xE1o c\u1EE7a nh\xF3m.", "Ki\u1EC3m tra l\u1EC7nh ch\u1EDD v\u1EADt t\u01B0, l\u1EADp y\xEAu c\u1EA7u c\u1EA5p v\u1EADt t\u01B0."], shift: ["Ph\xE2n c\xF4ng theo l\u1ECBch; nghi\u1EC7m thu b\xE1o c\xE1o s\u1EA3n l\u01B0\u1EE3ng.", "\u0110\xF3ng h\u1ED9p b\u1ED9 \u0111\u1EA1t QC; \u0111\u1EC1 ngh\u1ECB nh\u1EADp kho."], end: ["Duy\u1EC7t ti\u1EC1n c\xF4ng c\u1EE7a nh\xF3m.", "X\u1EED l\xFD ch\xEAnh l\u1EC7ch v\u1EADt t\u01B0 \u0111\xE3 gi\u1EA3i tr\xECnh."], screens: ["dieu-hanh", "lenh-sx", "cap-vat-tu", "phan-cong", "bao-cao-sl", "ban-thanh-pham", "nhap-tp", "san-luong"] },
+        qc: { day: ["Xem b\xE1o c\xE1o ch\u1EDD nghi\u1EC7m thu."], shift: ["Nghi\u1EC7m thu theo quy chu\u1EA9n s\u1EA3n ph\u1EA9m hi\u1EC7n h\xE0nh; ghi l\u1ED7i s\u1EEDa \u0111\u01B0\u1EE3c / kh\xF4ng s\u1EEDa \u0111\u01B0\u1EE3c."], end: ["Ki\u1EC3m tra l\xF4 t\u1EA1m gi\u1EEF, b\u1ED9 ch\u1EDD \u0111\xF3ng h\u1ED9p qu\xE1 h\u1EA1n."], screens: ["bao-cao-sl", "ban-thanh-pham", "dm-quy-chuan", "tien-do"] },
+        kho: { day: ["Xem y\xEAu c\u1EA7u c\u1EA5p v\u1EADt t\u01B0, phi\u1EBFu ch\u1EDD k\xFD."], shift: ["Giao v\u1EADt t\u01B0; k\xFD nh\u1EADn h\xE0ng mua theo s\u1ED1 th\u1EF1c nh\u1EADn; x\xE1c nh\u1EADn nh\u1EADp th\xE0nh ph\u1EA9m theo s\u1ED1 h\u1ED9p; xu\u1EA5t giao h\xE0ng."], end: ["X\u1EED l\xFD ch\xEAnh l\u1EC7ch giao nh\u1EADn; ki\u1EC3m tra t\u1ED3n t\u1ED1i thi\u1EC3u."], screens: ["cap-vat-tu", "kho", "nhap-tp", "dt-don-mua", "dt-giao-hang", "dm-nvl"] },
+        ke_toan: { day: ["Xem c\xF4ng n\u1EE3 \u0111\u1EBFn h\u1EA1n."], shift: ["\u0110\u1ED1i chi\u1EBFu l\u1EC7nh, nh\u1EADp xu\u1EA5t t\u1ED3n; ghi thanh to\xE1n."], end: ["Cu\u1ED1i k\u1EF3: ph\xE2n b\u1ED5 chi ph\xED, xu\u1EA5t MISA, \u0111\u1ED1i chi\u1EBFu, kh\xF3a k\u1EF3."], screens: ["kt-lenh", "kt-nxt", "kt-chi-phi", "kt-do-dang", "kt-phan-bo", "kt-phai-thu", "kt-phai-tra", "kt-xuat-misa", "kt-doi-chieu-misa", "ky-ke-toan"] },
+        giam_doc: { day: ["Xem B\u1EA3ng \u0111i\u1EC1u h\xE0nh, c\u1EA3nh b\xE1o \u01B0u ti\xEAn cao."], shift: ["Duy\u1EC7t k\u1EBF ho\u1EA1ch, l\u1EC7nh, BOM, \u0111\u01A1n mua, \u0111\u01A1n gi\xE1, quy chu\u1EA9n."], end: ["Xem gi\xE1 th\xE0nh, c\xF4ng n\u1EE3."], screens: ["dieu-hanh", "phe-duyet", "ke-hoach", "san-pham", "dt-don-mua", "san-luong", "gia-thanh"] },
+        mua_hang: { day: ["Xem \u0111\u1EC1 ngh\u1ECB mua \u0111\xE3 duy\u1EC7t."], shift: ["L\u1EADp \u0111\u01A1n mua; theo d\xF5i h\xE0ng v\u1EC1; l\u1EADp phi\u1EBFu nh\u1EADp theo \u0111\u01A1n mua."], end: ["\u0110\u1ED1i chi\u1EBFu c\xF4ng n\u1EE3 ph\u1EA3i tr\u1EA3 v\u1EDBi nh\xE0 cung c\u1EA5p."], screens: ["dt-ncc", "dt-de-nghi-mua", "dt-don-mua", "dt-cong-no"] },
+        kinh_doanh: { day: ["Xem t\u1ED3n th\xE0nh ph\u1EA9m kh\u1EA3 d\u1EE5ng."], shift: ["L\u1EADp phi\u1EBFu giao h\xE0ng; ghi nghi\u1EC7m thu kh\xE1ch."], end: ["Theo d\xF5i ph\u1EA3i thu."], screens: ["dt-kh", "dt-giao-hang", "dt-cong-no", "kho"] },
+        quan_tri: { day: ["X\u1EED l\xFD y\xEAu c\u1EA7u t\xE0i kho\u1EA3n."], shift: ["C\u1EA5p vai tr\xF2, ph\u1EA1m vi; c\u1EADp nh\u1EADt danh m\u1EE5c n\u1EC1n."], end: ["Xem nh\u1EADt k\xFD ki\u1EC3m so\xE1t."], screens: ["tai-khoan", "danh-muc", "nhat-ky", "huong-dan"] },
+        ky_thuat: { day: ["Xem d\u1EF1 \xE1n s\u1EA3n ph\u1EA9m m\u1EDBi."], shift: ["L\u1EADp BOM, quy chu\u1EA9n; c\u1EADp nh\u1EADt video c\xF4ng \u0111o\u1EA1n."], end: [], screens: ["san-pham", "dm-quy-chuan", "dm-spm", "dm-btp"] },
+        truong_phong: { day: ["Xem ph\xEA duy\u1EC7t ch\u1EDD x\u1EED l\xFD."], shift: ["Duy\u1EC7t ch\u1EE9ng t\u1EEB trong h\u1EA1n m\u1EE9c."], end: [], screens: ["phe-duyet", "dieu-hanh"] },
+        pho_giam_doc: { day: ["Xem B\u1EA3ng \u0111i\u1EC1u h\xE0nh."], shift: [], end: [], screens: ["dieu-hanh", "phe-duyet", "tien-do"] }
+      };
+      var CHANGE_NOTICES = [
+        {
+          code: "TB-V27-01",
+          title: "Ti\u1EC1n c\xF4ng th\u1EBBo: 900\u0111/b\u1ED9 ho\xE0n thi\u1EC7n \u0111\u1EA1t QC",
+          category: "tai_chinh",
+          important: 1,
+          guide: "HD-08-01",
+          route: "san-luong",
+          effective: "2026-12-14",
+          roles: ["nhan_vien", "quan_ly_xuong", "ke_toan", "giam_doc"],
+          before: "Ti\u1EC1n c\xF4ng chia theo c\xF4ng \u0111o\u1EA1n (bu\u1ED9c 600\u0111, ho\xE0n thi\u1EC7n 200\u0111, \u0111\xF3ng h\u1ED9p 100\u0111).",
+          after: "M\u1ED9t m\u1EE9c 900\u0111 cho m\u1ED7i b\u1ED9 ho\xE0n thi\u1EC7n \u0111\u1EA1t QC, \u0111\xE3 g\u1ED3m bu\u1ED9c th\u1EBBo, \u0111\xF3ng h\u1ED9p, d\xE1n tem. B\u1ED9 l\u1EBB v\u1EABn ghi c\xF4ng ngay. \u0110\xF3ng h\u1ED9p kh\xF4ng t\xEDnh th\xEAm.",
+          how: 'B\xE1o c\xE1o s\u1ED1 b\u1ED9 th\u1EF1c t\u1EBF \u1EDF c\xF4ng \u0111o\u1EA1n "Ho\xE0n thi\u1EC7n & QC cu\u1ED1i"; sau khi QC nghi\u1EC7m thu, qu\u1EA3n l\xFD duy\u1EC7t ti\u1EC1n c\xF4ng \u1EDF m\u1EE5c 08.',
+          quiz: [
+            { q: "Nghi\u1EC7m thu 8 b\u1ED9 l\u1EBB \u0111\u1EA1t QC, ch\u01B0a \u0111\u1EE7 h\u1ED9p, \u0111\u01B0\u1EE3c ghi c\xF4ng bao nhi\xEAu?", options: ["0\u0111, ch\u1EDD \u0111\u1EE7 h\u1ED9p", "7.200\u0111", "9.000\u0111"], answer: 1 },
+            { q: "Gom 8 b\u1ED9 (\u0111\xE3 ghi c\xF4ng) v\u1EDBi 2 b\u1ED9 \u0111\u1EC3 \u0111\xF3ng 1 h\u1ED9p 10 th\xEC ng\u01B0\u1EDDi \u0111\xF3ng h\u1ED9p \u0111\u01B0\u1EE3c c\u1ED9ng th\xEAm?", options: ["Kh\xF4ng c\u1ED9ng th\xEAm", "1.000\u0111", "9.000\u0111"], answer: 0 }
+          ]
+        },
+        {
+          code: "TB-V27-02",
+          title: "B\xE1o c\xE1o theo b\u1ED9, s\u1ED5 v\u1EADt t\u01B0 nh\xE2n vi\xEAn v\xE0 \u0111\xF3ng h\u1ED9p",
+          category: "vat_tu",
+          important: 1,
+          guide: "HD-02-06",
+          route: "bao-cao-sl",
+          effective: "2026-12-13",
+          roles: ["nhan_vien", "quan_ly_xuong", "qc", "kho"],
+          before: 'B\xE1o c\xE1o ch\u1EC9 ghi t\u1ED5ng s\u1ED1 l\u01B0\u1EE3ng v\xE0 "v\u1EADt t\u01B0 c\xF2n gi\u1EEF".',
+          after: "B\xE1o c\xE1o theo s\u1ED1 b\u1ED9 th\u1EF1c t\u1EBF, nh\u1EADp theo h\u1ED9p + b\u1ED9 l\u1EBB \u0111\u01B0\u1EE3c; ghi v\u1EADt t\u01B0 ch\u01B0a d\xF9ng / c\xF2n gi\u1EEF / tr\u1EA3 l\u1EA1i / hao h\u1EE5t; l\u1EC7ch \u0111\u1ECBnh m\u1EE9c ph\u1EA3i gi\u1EA3i tr\xECnh. B\u1ED9 \u0111\u1EA1t QC ph\u1EA3i \u0111\xF3ng h\u1ED9p m\u1EDBi nh\u1EADp kho.",
+          how: "Xem h\u01B0\u1EDBng d\u1EABn B\xE1o c\xE1o s\u1EA3n l\u01B0\u1EE3ng v\xE0 Qu\u1EA3n l\xFD b\xE1n th\xE0nh ph\u1EA9m & \u0111\xF3ng h\u1ED9p.",
+          quiz: [{ q: "Kh\xF4ng nh\u1EADp g\xEC \u1EDF b\u1EA3ng v\u1EADt t\u01B0 khi b\xE1o c\xE1o th\xEC ph\u1EA7n m\u1EC1m hi\u1EC3u l\xE0?", options: ["\u0110\xE3 m\u1EA5t h\u1EBFt v\u1EADt t\u01B0", "D\xF9ng \u0111\xFAng \u0111\u1ECBnh m\u1EE9c, ph\u1EA7n c\xF2n l\u1EA1i v\u1EABn trong s\u1ED5 c\u1EE7a b\u1EA1n", "B\xE1o c\xE1o b\u1ECB t\u1EEB ch\u1ED1i"], answer: 1 }]
+        },
+        {
+          code: "TB-V28-01",
+          title: 'Nh\xF3m 03 \u0111\u1ED5i th\xE0nh "Danh m\u1EE5c s\u1EA3n xu\u1EA5t", nh\xF3m 09 th\xE0nh "\u0110\u1ED1i t\xE1c & Gia c\xF4ng"',
+          category: "quy_trinh",
+          important: 0,
+          guide: "HD-03-01",
+          route: "dm-nvl",
+          effective: "2026-12-14",
+          roles: ALL,
+          before: 'Nh\xF3m 03 "S\u1EA3n ph\u1EA9m & Nguy\xEAn v\u1EADt li\u1EC7u" (m\u1ED9t trang); nh\xF3m 09 "Th\u01B0\u01A1ng hi\u1EC7u & OEM".',
+          after: "Nh\xF3m 03 c\xF3 7 m\u1EE5c ri\xEAng; nh\xF3m 09 c\xF3 nh\xE0 cung c\u1EA5p, kh\xE1ch h\xE0ng, \u0111\u1EC1 ngh\u1ECB mua, \u0111\u01A1n mua, giao h\xE0ng, c\xF4ng n\u1EE3, OEM; nh\xF3m 11 c\xF3 10 m\u1EE5c k\u1EBF to\xE1n.",
+          how: 'M\u1EDF menu m\u1EDBi; m\u1ED7i m\u1EE5c c\xF3 n\xFAt "? H\u01B0\u1EDBng d\u1EABn".',
+          quiz: []
+        },
+        {
+          code: "TB-V28-02",
+          title: "S\u1EEDa, x\xF3a v\u1EADt t\u01B0 t\u1EA1o nh\u1EA7m, ng\u1EEBng d\xF9ng v\u1EADt t\u01B0",
+          category: "vat_tu",
+          important: 0,
+          guide: "HD-03-01",
+          route: "dm-nvl",
+          effective: "2026-12-14",
+          roles: ["giam_doc", "kho", "ke_toan", "quan_tri"],
+          before: "Kh\xF4ng s\u1EEDa / x\xF3a \u0111\u01B0\u1EE3c v\u1EADt t\u01B0 tr\xEAn m\xE0n h\xECnh danh m\u1EE5c.",
+          after: 'C\xF3 n\xFAt S\u1EEDa; v\u1EADt t\u01B0 ch\u01B0a c\xF3 ch\u1EE9ng t\u1EEB x\xF3a \u0111\u01B0\u1EE3c (ghi l\xFD do); v\u1EADt t\u01B0 \u0111\xE3 d\xF9ng ch\u1EC9 "Ng\u1EEBng d\xF9ng".',
+          how: "Xem h\u01B0\u1EDBng d\u1EABn Danh m\u1EE5c nguy\xEAn v\u1EADt li\u1EC7u.",
+          quiz: []
+        },
+        {
+          code: "TB-V29-01",
+          title: "H\u01B0\u1EDBng d\u1EABn s\u1EED d\u1EE5ng ngay tr\xEAn t\u1EEBng m\xE0n h\xECnh v\xE0 Trung t\xE2m h\u01B0\u1EDBng d\u1EABn",
+          category: "quy_trinh",
+          important: 0,
+          guide: "HD-07-02",
+          route: "huong-dan",
+          effective: "2026-12-14",
+          roles: ALL,
+          before: "Ch\u01B0a c\xF3 h\u01B0\u1EDBng d\u1EABn trong ph\u1EA7n m\u1EC1m.",
+          after: 'M\u1ED7i m\xE0n h\xECnh c\xF3 n\xFAt "? H\u01B0\u1EDBng d\u1EABn"; nh\xF3m 07 c\xF3 Trung t\xE2m h\u01B0\u1EDBng d\u1EABn, h\u01B0\u1EDBng d\u1EABn theo v\u1ECB tr\xED, th\xF4ng b\xE1o thay \u0111\u1ED5i, t\xE0i li\u1EC7u \u0111\xE0o t\u1EA1o.',
+          how: 'B\u1EA5m "? H\u01B0\u1EDBng d\u1EABn" \u1EDF g\xF3c tr\xEAn m\u1ED7i m\xE0n h\xECnh.',
+          quiz: []
+        }
+      ];
+      module.exports = { GUIDES, ROLE_GUIDES, CHANGE_NOTICES, ROLE_LABEL, MODULE_VERSION, MODULE_NAME };
+    }
+  });
+
+  // src/routes/guides.js
+  var require_guides = __commonJS({
+    "src/routes/guides.js"(exports, module) {
+      "use strict";
+      var { can } = require_permissions();
+      var { audit } = require_audit();
+      var { Denied } = require_approval();
+      var K = require_guides_content();
+      var nowIso = () => (/* @__PURE__ */ new Date()).toISOString();
+      var SYSTEM_NAME = "L\u1EADp tr\xECnh (c\u1EADp nh\u1EADt theo phi\xEAn b\u1EA3n ph\u1EA7n m\u1EC1m)";
+      var CONTENT_KEYS = ["purpose", "steps", "before", "after", "checklist", "conditions", "related", "ui_terms", "incomplete"];
+      var pickContent = (g) => Object.fromEntries(CONTENT_KEYS.map((k) => [k, g[k] == null ? k === "incomplete" || k === "purpose" ? null : [] : g[k]]));
+      function syncGuides(db) {
+        const at = nowIso();
+        for (const g of K.GUIDES) {
+          let row = db.prepare("SELECT * FROM guides WHERE code = ?").get(g.code);
+          if (!row) {
+            db.prepare("INSERT INTO guides (code, route, module, title, created_at) VALUES (?, ?, ?, ?, ?)").run(g.code, g.route, g.module, g.title, at);
+            row = db.prepare("SELECT * FROM guides WHERE code = ?").get(g.code);
+          } else if (row.route !== g.route || row.title !== g.title || row.module !== g.module) db.prepare("UPDATE guides SET route = ?, title = ?, module = ? WHERE id = ?").run(g.route, g.title, g.module, row.id);
+          const maxV = db.prepare("SELECT MAX(version) v FROM guide_versions WHERE guide_id = ? AND source = ?").get(row.id, "phan_mem").v || 0;
+          if (maxV >= g.gv) continue;
+          db.prepare(`UPDATE guide_versions SET status = 'luu_tru' WHERE guide_id = ? AND status = 'hieu_luc'`).run(row.id);
+          const v = (db.prepare("SELECT MAX(version) v FROM guide_versions WHERE guide_id = ?").get(row.id).v || 0) + 1;
+          const id = db.prepare(`INSERT INTO guide_versions (guide_id, version, function_version, content_json, change_note, roles_json, video_status, status, source, updated_by_name, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'hieu_luc', 'phan_mem', ?, ?)`).run(row.id, Math.max(v, g.gv), g.fv, JSON.stringify(pickContent(g)), g.change, JSON.stringify(g.roles), g.video_status || "chua_co", SYSTEM_NAME, at).lastInsertRowid;
+          db.prepare("UPDATE guides SET current_version_id = ? WHERE id = ?").run(id, row.id);
+        }
+        for (const n of K.CHANGE_NOTICES) {
+          if (db.prepare("SELECT 1 FROM change_notices WHERE code = ?").get(n.code)) continue;
+          db.prepare(`INSERT INTO change_notices (code, title, category, important, guide_code, route, effective_date, roles_json, before_text, after_text, how_text, quiz_json, created_by_name, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(n.code, n.title, n.category, n.important ? 1 : 0, n.guide || null, n.route || null, n.effective, JSON.stringify(n.roles), n.before, n.after, n.how, n.quiz && n.quiz.length ? JSON.stringify(n.quiz) : null, SYSTEM_NAME, at);
+        }
+      }
+      module.exports = function guideRoutes(app, db, { need, idempotent }) {
+        syncGuides(db);
+        const canManage = (ctx) => can(ctx, "manage_catalog") || can(ctx, "approve");
+        const userRoles = (uid) => db.prepare(`SELECT DISTINCT role FROM user_roles WHERE user_id = ? AND (valid_from IS NULL OR valid_from <= date('now')) AND (valid_to IS NULL OR valid_to >= date('now'))`).all(uid).map((r) => r.role);
+        const view = (g, v) => {
+          const c = JSON.parse(v.content_json);
+          const rel = (c.related || []).map((r) => {
+            const x = db.prepare("SELECT code, title FROM guides WHERE route = ?").get(r);
+            return { route: r, code: x && x.code, title: x ? x.title : r };
+          });
+          return {
+            code: g.code,
+            route: g.route,
+            module: g.module,
+            module_name: K.MODULE_NAME[g.module],
+            title: g.title,
+            version_id: v.id,
+            version: v.version,
+            function_version: v.function_version,
+            updated_at: v.created_at,
+            change_note: v.change_note,
+            updated_by_name: v.updated_by_name,
+            reviewed: !!v.reviewed_by,
+            reviewed_by_name: v.reviewed_by ? (db.prepare("SELECT full_name FROM users WHERE id = ?").get(v.reviewed_by) || {}).full_name : null,
+            reviewed_at: v.reviewed_at,
+            roles: JSON.parse(v.roles_json),
+            role_labels: JSON.parse(v.roles_json).map((r) => K.ROLE_LABEL[r] || r),
+            status: v.status,
+            video_url: v.video_url,
+            video_status: v.video_status,
+            ...c,
+            related_guides: rel
+          };
+        };
+        const current = (g) => g.current_version_id && db.prepare("SELECT * FROM guide_versions WHERE id = ?").get(g.current_version_id);
+        app.get("/api/guides", need("view"), (req, res) => {
+          const q = String(req.query.q || "").toLowerCase().trim(), role = req.query.role, mod = req.query.module;
+          const rows = db.prepare("SELECT * FROM guides ORDER BY code").all().map((g) => {
+            const v = current(g);
+            return v ? view(g, v) : null;
+          }).filter(Boolean).filter((g) => (!role || g.roles.includes(role)) && (!mod || g.module === mod) && (!q || [g.title, g.purpose, ...g.steps || []].join(" ").toLowerCase().includes(q)));
+          res.json({ modules: K.MODULE_NAME, roles: K.ROLE_LABEL, rows, can_manage: canManage(req.ctx) });
+        });
+        app.get("/api/guides/route/:route", need("view"), (req, res) => {
+          const g = db.prepare("SELECT * FROM guides WHERE route = ?").get(req.params.route);
+          if (!g || !current(g)) return res.json(null);
+          res.json(view(g, current(g)));
+        });
+        app.get("/api/guides/:code", need("view"), (req, res) => {
+          const g = db.prepare("SELECT * FROM guides WHERE code = ?").get(req.params.code);
+          if (!g) return res.status(404).json({ error: "Kh\xF4ng c\xF3 h\u01B0\u1EDBng d\u1EABn n\xE0y." });
+          const hist = db.prepare("SELECT * FROM guide_versions WHERE guide_id = ? ORDER BY version DESC").all(g.id).map((v) => ({ ...view(g, v), id: v.id }));
+          res.json({ current: current(g) ? view(g, current(g)) : null, history: hist, can_manage: canManage(req.ctx), me: req.ctx.user.id });
+        });
+        app.post("/api/guides/:code/versions", need("view"), idempotent((req) => {
+          if (!canManage(req.ctx)) throw new Denied(403, "FORBIDDEN", "Ch\u1EC9 qu\u1EA3n l\xFD \u0111\u01B0\u1EE3c c\u1EADp nh\u1EADt h\u01B0\u1EDBng d\u1EABn.");
+          const g = db.prepare("SELECT * FROM guides WHERE code = ?").get(req.params.code);
+          if (!g) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng c\xF3 h\u01B0\u1EDBng d\u1EABn n\xE0y.");
+          const b = req.body || {}, cur = current(g), old = cur ? JSON.parse(cur.content_json) : {};
+          const note = String(b.change_note || "").trim();
+          if (!note) throw new Denied(400, "CHANGE_NOTE_REQUIRED", "Ghi n\u1ED9i dung thay \u0111\u1ED5i c\u1EE7a phi\xEAn b\u1EA3n n\xE0y.");
+          const lines = (x) => Array.isArray(x) ? x.map((s) => String(s).trim()).filter(Boolean) : String(x || "").split("\n").map((s) => s.trim()).filter(Boolean);
+          const c = { ...old };
+          for (const k of ["steps", "before", "after", "checklist", "conditions"]) if (k in b) c[k] = lines(b[k]);
+          if ("purpose" in b) c.purpose = String(b.purpose || "").trim();
+          if ("incomplete" in b) c.incomplete = String(b.incomplete || "").trim() || null;
+          if (!c.steps || !c.steps.length) throw new Denied(400, "NO_STEPS", "H\u01B0\u1EDBng d\u1EABn ph\u1EA3i c\xF3 \xEDt nh\u1EA5t m\u1ED9t b\u01B0\u1EDBc th\u1EF1c hi\u1EC7n.");
+          const roles = Array.isArray(b.roles) && b.roles.length ? b.roles.filter((r) => K.ROLE_LABEL[r]) : JSON.parse(cur.roles_json);
+          const vs = ["chua_co", "hien_hanh", "can_cap_nhat"].includes(b.video_status) ? b.video_status : cur.video_status;
+          const url = "video_url" in b ? String(b.video_url || "").trim() || null : cur.video_url;
+          if (url && !/^https?:\/\//.test(url)) throw new Denied(400, "BAD_URL", "\u0110\u01B0\u1EDDng d\u1EABn video ph\u1EA3i b\u1EAFt \u0111\u1EA7u b\u1EB1ng http(s)://");
+          db.prepare(`UPDATE guide_versions SET status = 'luu_tru' WHERE guide_id = ? AND status = 'hieu_luc'`).run(g.id);
+          const v = (db.prepare("SELECT MAX(version) v FROM guide_versions WHERE guide_id = ?").get(g.id).v || 0) + 1;
+          const id = db.prepare(`INSERT INTO guide_versions (guide_id, version, function_version, content_json, change_note, roles_json, video_url, video_status, status, source, updated_by, updated_by_name, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'hieu_luc', 'nguoi_dung', ?, ?, ?)`).run(g.id, v, b.function_version || cur.function_version, JSON.stringify(c), note, JSON.stringify(roles), url, url ? vs : vs === "can_cap_nhat" ? vs : "chua_co", req.ctx.user.id, req.ctx.user.full_name, nowIso()).lastInsertRowid;
+          db.prepare("UPDATE guides SET current_version_id = ? WHERE id = ?").run(id, g.id);
+          audit(db, { user: req.ctx.user, action: "cap_nhat_huong_dan", objectType: "guide", objectCode: `${g.code} v${v}`, changes: { noi_dung: note }, ip: req.ip });
+          return { ok: true, version: v };
+        }));
+        app.post("/api/guides/:code/versions/:vid/review", need("view"), idempotent((req) => {
+          if (!canManage(req.ctx)) throw new Denied(403, "FORBIDDEN", "Ch\u1EC9 qu\u1EA3n l\xFD \u0111\u01B0\u1EE3c x\xE1c nh\u1EADn ki\u1EC3m tra h\u01B0\u1EDBng d\u1EABn.");
+          const v = db.prepare("SELECT v.*, g.code FROM guide_versions v JOIN guides g ON g.id = v.guide_id WHERE v.id = ? AND g.code = ?").get(Number(req.params.vid), req.params.code);
+          if (!v) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng c\xF3 phi\xEAn b\u1EA3n n\xE0y.");
+          if (v.reviewed_by) throw new Denied(409, "INVALID_STATE", "Phi\xEAn b\u1EA3n \u0111\xE3 \u0111\u01B0\u1EE3c x\xE1c nh\u1EADn.");
+          if (v.updated_by === req.ctx.user.id) throw new Denied(403, "SOD_SELF_APPROVE", "Ng\u01B0\u1EDDi c\u1EADp nh\u1EADt kh\xF4ng t\u1EF1 x\xE1c nh\u1EADn ki\u1EC3m tra.");
+          db.prepare("UPDATE guide_versions SET reviewed_by = ?, reviewed_at = ? WHERE id = ?").run(req.ctx.user.id, nowIso(), v.id);
+          audit(db, { user: req.ctx.user, action: "kiem_tra_huong_dan", objectType: "guide", objectCode: `${v.code} v${v.version}`, ip: req.ip });
+          return { ok: true };
+        }));
+        app.post("/api/guides/:code/versions/:vid/restore", need("view"), idempotent((req) => {
+          if (!canManage(req.ctx)) throw new Denied(403, "FORBIDDEN", "Ch\u1EC9 qu\u1EA3n l\xFD \u0111\u01B0\u1EE3c kh\xF4i ph\u1EE5c h\u01B0\u1EDBng d\u1EABn.");
+          const g = db.prepare("SELECT * FROM guides WHERE code = ?").get(req.params.code);
+          const old = g && db.prepare("SELECT * FROM guide_versions WHERE id = ? AND guide_id = ?").get(Number(req.params.vid), g.id);
+          if (!old) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng c\xF3 phi\xEAn b\u1EA3n n\xE0y.");
+          if (old.id === g.current_version_id) throw new Denied(409, "INVALID_STATE", "\u0110\xE2y \u0111ang l\xE0 phi\xEAn b\u1EA3n hi\u1EC7n h\xE0nh.");
+          const reason = String((req.body || {}).reason || "").trim();
+          if (!reason) throw new Denied(400, "REASON_REQUIRED", "Ghi l\xFD do kh\xF4i ph\u1EE5c (VD: ph\u1EA7n m\u1EC1m quay l\u1EA1i phi\xEAn b\u1EA3n tr\u01B0\u1EDBc).");
+          db.prepare(`UPDATE guide_versions SET status = 'luu_tru' WHERE guide_id = ? AND status = 'hieu_luc'`).run(g.id);
+          const v = (db.prepare("SELECT MAX(version) v FROM guide_versions WHERE guide_id = ?").get(g.id).v || 0) + 1;
+          const id = db.prepare(`INSERT INTO guide_versions (guide_id, version, function_version, content_json, change_note, roles_json, video_url, video_status, status, source, updated_by, updated_by_name, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'hieu_luc', 'nguoi_dung', ?, ?, ?)`).run(g.id, v, old.function_version, old.content_json, `Kh\xF4i ph\u1EE5c n\u1ED9i dung phi\xEAn b\u1EA3n ${old.version}: ${reason}`, old.roles_json, old.video_url, old.video_status, req.ctx.user.id, req.ctx.user.full_name, nowIso()).lastInsertRowid;
+          db.prepare("UPDATE guides SET current_version_id = ? WHERE id = ?").run(id, g.id);
+          audit(db, { user: req.ctx.user, action: "khoi_phuc_huong_dan", objectType: "guide", objectCode: `${g.code} v${old.version}\u2192v${v}`, reason, ip: req.ip });
+          return { ok: true, version: v };
+        }));
+        app.get("/api/role-guides/:role", need("view"), (req, res) => {
+          const role = K.ROLE_LABEL[req.params.role] ? req.params.role : req.ctx.role;
+          const rg = K.ROLE_GUIDES[role] || { day: [], shift: [], end: [], screens: [] };
+          const guides = db.prepare("SELECT * FROM guides ORDER BY code").all().map((g) => {
+            const v = current(g);
+            return v ? view(g, v) : null;
+          }).filter((g) => g && g.roles.includes(role));
+          res.json({
+            role,
+            role_label: K.ROLE_LABEL[role],
+            roles: K.ROLE_LABEL,
+            day: rg.day,
+            shift: rg.shift,
+            end: rg.end,
+            main: rg.screens.map((r) => guides.find((g) => g.route === r) || (() => {
+              const g = db.prepare("SELECT * FROM guides WHERE route = ?").get(r);
+              return g && current(g) ? view(g, current(g)) : null;
+            })()).filter(Boolean),
+            others: guides.filter((g) => !rg.screens.includes(g.route)),
+            generated_at: nowIso()
+          });
+        });
+        const myNotices = (uid) => {
+          const roles = userRoles(uid);
+          return db.prepare("SELECT * FROM change_notices ORDER BY effective_date DESC, id DESC").all().filter((n) => JSON.parse(n.roles_json).some((r) => roles.includes(r)));
+        };
+        const ackOf = (nid, uid) => db.prepare("SELECT * FROM notice_acks WHERE notice_id = ? AND user_id = ?").get(nid, uid);
+        const noticeView = (n, uid, withAnswers) => {
+          const a = ackOf(n.id, uid) || {};
+          const quiz = n.quiz_json ? JSON.parse(n.quiz_json) : [];
+          return {
+            id: n.id,
+            code: n.code,
+            title: n.title,
+            category: n.category,
+            important: !!n.important,
+            guide_code: n.guide_code,
+            route: n.route,
+            effective_date: n.effective_date,
+            before: n.before_text,
+            after: n.after_text,
+            how: n.how_text,
+            roles: JSON.parse(n.roles_json).map((r) => K.ROLE_LABEL[r] || r),
+            created_by_name: n.created_by_name,
+            created_at: n.created_at,
+            quiz: quiz.map((x) => withAnswers ? x : { q: x.q, options: x.options }),
+            has_quiz: quiz.length > 0,
+            read_at: a.read_at || null,
+            quiz_passed_at: a.quiz_passed_at || null,
+            quiz_score: a.quiz_score == null ? null : a.quiz_score,
+            quiz_attempts: a.quiz_attempts || 0,
+            retrain_required: !!a.retrain_required,
+            retrain_note: a.retrain_note || null,
+            done: !!a.read_at && (!quiz.length || !!a.quiz_passed_at)
+          };
+        };
+        app.get("/api/notices", need("view"), (req, res) => {
+          const list = myNotices(req.ctx.user.id).map((n) => noticeView(n, req.ctx.user.id));
+          res.json({ rows: list, pending: list.filter((n) => !n.done).length, can_manage: canManage(req.ctx), all: canManage(req.ctx) ? db.prepare("SELECT id, code, title, effective_date FROM change_notices ORDER BY id DESC").all() : [] });
+        });
+        const ensureAck = (nid, uid) => {
+          if (!ackOf(nid, uid)) db.prepare("INSERT INTO notice_acks (notice_id, user_id) VALUES (?, ?)").run(nid, uid);
+          return ackOf(nid, uid);
+        };
+        const assertMine = (req) => {
+          const n = myNotices(req.ctx.user.id).find((x) => x.id === Number(req.params.id));
+          if (!n) throw new Denied(404, "NOT_FOUND", "Th\xF4ng b\xE1o kh\xF4ng \xE1p d\u1EE5ng cho b\u1EA1n.");
+          return n;
+        };
+        app.post("/api/notices/:id/ack", need("view"), idempotent((req) => {
+          const n = assertMine(req);
+          ensureAck(n.id, req.ctx.user.id);
+          db.prepare("UPDATE notice_acks SET read_at = ? WHERE notice_id = ? AND user_id = ?").run(nowIso(), n.id, req.ctx.user.id);
+          audit(db, { user: req.ctx.user, action: "xac_nhan_doc_huong_dan", objectType: "change_notice", objectCode: n.code, ip: req.ip });
+          return { ok: true, need_quiz: !!n.quiz_json };
+        }));
+        app.post("/api/notices/:id/quiz", need("view"), idempotent((req) => {
+          const n = assertMine(req);
+          const quiz = n.quiz_json ? JSON.parse(n.quiz_json) : [];
+          if (!quiz.length) throw new Denied(400, "NO_QUIZ", "Th\xF4ng b\xE1o n\xE0y kh\xF4ng c\xF3 b\xE0i ki\u1EC3m tra.");
+          const ans = Array.isArray((req.body || {}).answers) ? req.body.answers.map(Number) : [];
+          const right = quiz.filter((q, i) => ans[i] === q.answer).length, score = Math.round(right / quiz.length * 100);
+          const a = ensureAck(n.id, req.ctx.user.id), passed = right === quiz.length;
+          db.prepare("UPDATE notice_acks SET quiz_score = ?, quiz_attempts = ?, quiz_passed_at = ?, retrain_required = ? WHERE id = ?").run(score, a.quiz_attempts + 1, passed ? nowIso() : null, passed ? 0 : a.retrain_required, a.id);
+          audit(db, { user: req.ctx.user, action: "kiem_tra_hieu_quy_trinh", objectType: "change_notice", objectCode: n.code, changes: { diem: score, dat: passed }, ip: req.ip });
+          return { ok: true, score, passed, wrong: quiz.map((q, i) => ans[i] === q.answer ? null : i).filter((i) => i != null) };
+        }));
+        app.get("/api/notices/:id/progress", need("view"), (req, res) => {
+          if (!canManage(req.ctx)) return res.status(403).json({ error: "Ch\u1EC9 qu\u1EA3n l\xFD xem \u0111\u01B0\u1EE3c ti\u1EBFn \u0111\u1ED9 x\xE1c nh\u1EADn." });
+          const n = db.prepare("SELECT * FROM change_notices WHERE id = ?").get(Number(req.params.id));
+          if (!n) return res.status(404).json({ error: "Kh\xF4ng c\xF3 th\xF4ng b\xE1o." });
+          const roles = JSON.parse(n.roles_json);
+          const users = db.prepare(`SELECT DISTINCT u.id, u.full_name, u.username FROM users u JOIN user_roles r ON r.user_id = u.id WHERE u.active = 1 AND r.role IN (${roles.map(() => "?").join(",")}) ORDER BY u.full_name`).all(...roles);
+          res.json({ notice: noticeView(n, req.ctx.user.id, true), users: users.map((u) => {
+            const a = ackOf(n.id, u.id) || {};
+            return { ...u, read_at: a.read_at || null, quiz_score: a.quiz_score, quiz_passed_at: a.quiz_passed_at || null, quiz_attempts: a.quiz_attempts || 0, retrain_required: !!a.retrain_required };
+          }) });
+        });
+        app.post("/api/notices/:id/retrain", need("view"), idempotent((req) => {
+          if (!canManage(req.ctx)) throw new Denied(403, "FORBIDDEN", "Ch\u1EC9 qu\u1EA3n l\xFD \u0111\u01B0\u1EE3c y\xEAu c\u1EA7u h\u1ECDc l\u1EA1i.");
+          const n = db.prepare("SELECT * FROM change_notices WHERE id = ?").get(Number(req.params.id));
+          if (!n) throw new Denied(404, "NOT_FOUND", "Kh\xF4ng c\xF3 th\xF4ng b\xE1o.");
+          if (!["ky_thuat", "chat_luong", "vat_tu", "tai_chinh"].includes(n.category)) throw new Denied(409, "NOT_IMPORTANT", "Ch\u1EC9 y\xEAu c\u1EA7u h\u1ECDc l\u1EA1i v\u1EDBi thay \u0111\u1ED5i v\u1EC1 k\u1EF9 thu\u1EADt, ch\u1EA5t l\u01B0\u1EE3ng, v\u1EADt t\u01B0, t\xE0i ch\xEDnh.");
+          const b = req.body || {}, ids = (Array.isArray(b.user_ids) ? b.user_ids : []).map(Number).filter(Boolean), note = String(b.note || "").trim();
+          if (!ids.length) throw new Denied(400, "NO_USERS", "Ch\u1ECDn nh\xE2n vi\xEAn c\u1EA7n h\u1ECDc l\u1EA1i.");
+          for (const uid of ids) {
+            ensureAck(n.id, uid);
+            db.prepare("UPDATE notice_acks SET retrain_required = 1, retrain_by = ?, retrain_note = ?, retrain_at = ?, read_at = NULL, quiz_passed_at = NULL WHERE notice_id = ? AND user_id = ?").run(req.ctx.user.id, note || null, nowIso(), n.id, uid);
+          }
+          audit(db, { user: req.ctx.user, action: "yeu_cau_hoc_lai", objectType: "change_notice", objectCode: n.code, changes: { nhan_vien: ids }, reason: note || null, ip: req.ip });
+          return { ok: true, count: ids.length };
+        }));
+        app.post("/api/notices", need("view"), idempotent((req) => {
+          if (!canManage(req.ctx)) throw new Denied(403, "FORBIDDEN", "Ch\u1EC9 qu\u1EA3n l\xFD \u0111\u01B0\u1EE3c g\u1EEDi th\xF4ng b\xE1o thay \u0111\u1ED5i.");
+          const b = req.body || {};
+          for (const k of ["title", "before", "after", "how"]) if (!String(b[k] || "").trim()) throw new Denied(400, "MISSING_FIELD", "Nh\u1EADp \u0111\u1EE7: ch\u1EE9c n\u0103ng thay \u0111\u1ED5i, n\u1ED9i dung tr\u01B0\u1EDBc \u0111\xE2y, n\u1ED9i dung m\u1EDBi, c\xE1ch th\u1EF1c hi\u1EC7n.");
+          const roles = (Array.isArray(b.roles) ? b.roles : []).filter((r) => K.ROLE_LABEL[r]);
+          if (!roles.length) throw new Denied(400, "NO_ROLES", "Ch\u1ECDn v\u1ECB tr\xED nh\xE2n s\u1EF1 \xE1p d\u1EE5ng.");
+          const cat = ["ky_thuat", "chat_luong", "vat_tu", "tai_chinh", "quy_trinh"].includes(b.category) ? b.category : "quy_trinh";
+          const quiz = (Array.isArray(b.quiz) ? b.quiz : []).filter((q) => q && q.q && Array.isArray(q.options) && q.options.length >= 2 && q.answer >= 0 && q.answer < q.options.length);
+          const last = db.prepare(`SELECT code FROM change_notices WHERE code LIKE 'TB-ND-%' ORDER BY id DESC LIMIT 1`).get();
+          const code = "TB-ND-" + String((last ? Number(last.code.slice(6)) : 0) + 1).padStart(4, "0");
+          const g = b.guide_code ? db.prepare("SELECT route FROM guides WHERE code = ?").get(b.guide_code) : null;
+          db.prepare(`INSERT INTO change_notices (code, title, category, important, guide_code, route, effective_date, roles_json, before_text, after_text, how_text, quiz_json, created_by, created_by_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(code, String(b.title).trim(), cat, b.important ? 1 : 0, g ? b.guide_code : null, g ? g.route : null, b.effective_date || nowIso().slice(0, 10), JSON.stringify(roles), String(b.before).trim(), String(b.after).trim(), String(b.how).trim(), quiz.length ? JSON.stringify(quiz) : null, req.ctx.user.id, req.ctx.user.full_name, nowIso());
+          audit(db, { user: req.ctx.user, action: "gui_thong_bao_thay_doi", objectType: "change_notice", objectCode: code, ip: req.ip });
+          return { ok: true, code };
+        }));
+      };
+      module.exports.syncGuides = syncGuides;
+    }
+  });
+
   // src/app.js
   var require_app = __commonJS({
     "src/app.js"(exports, module) {
@@ -5921,6 +6885,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
         require_production()(app, db, { need, idempotent });
         require_v27()(app, db, { need, idempotent });
         require_v28()(app, db, { need, idempotent });
+        require_guides()(app, db, { need, idempotent });
         app.get("/api/audit", (req, res) => {
           if (!["giam_doc", "ke_toan", "pho_giam_doc"].includes(req.ctx.role)) return res.status(403).json({ error: "Kh\xF4ng c\xF3 quy\u1EC1n xem nh\u1EADt k\xFD ki\u1EC3m so\xE1t." });
           const limit = Math.min(Number(req.query.limit) || 100, 500);
@@ -5941,7 +6906,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
   var require_entry = __commonJS({
     "demo/entry.js"() {
       var { makeRes } = require_shims();
-      var STORE = "kf_demo_sqlite_v8";
+      var STORE = "kf_demo_sqlite_v9";
       var TOKEN = "kf_demo_token";
       var PASSWORD = "demo";
       var toB64 = (u8) => {
