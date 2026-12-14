@@ -14,12 +14,15 @@ const pad = (...kids) => h('div', { style: 'padding:0 14px 14px' }, ...kids);
 // Ô nhập có tên rõ ràng + dòng mô tả nhỏ bên dưới + ví dụ gợi ý trong ô
 const fieldH = (label, input, hint, example) => { if (example && input.tagName === 'INPUT') input.placeholder = example; return h('label', { class: 'fh' }, label, input, hint ? h('small', { class: 'fhint' }, hint) : null); };
 const isAcc = () => ['account', 'approve', 'lock'].some(a => state.me.actions.includes(a)) || state.me.sensitive;
-const linesEditor = (opts, cols) => { // dòng hàng động: [{name,label,type}]
+const linesEditor = (opts, cols) => { // dòng hàng động: [{name,label,type,placeholder}] — type mặc định 'number'
   const box = h('div', { class: 'lines' });
-  const add = () => box.append(h('div', { class: 'row' }, field(cols.itemLabel, select('item', opts)), ...cols.fields.map(c => field(c.label, h('input', { name: c.name, type: 'number', min: 0, step: 'any', required: !!c.required }))),
+  const inp = (c) => (c.type || 'number') === 'number' ? h('input', { name: c.name, type: 'number', min: 0, step: 'any', required: !!c.required }) : h('input', { name: c.name, type: 'text', autocomplete: 'off', placeholder: c.placeholder || '', required: !!c.required });
+  const add = () => box.append(h('div', { class: 'row' }, field(cols.itemLabel, select('item', opts)), ...cols.fields.map(c => field(c.label, inp(c))),
     h('button', { class: 'btn', type: 'button', onclick: (e) => e.currentTarget.parentElement.remove(), 'aria-label': 'Xóa dòng' }, '×')));
   add();
-  return { el: h('div', { style: 'grid-column:1/-1' }, box, btn('+ Thêm dòng', add)), read: () => [...box.children].map(r => Object.fromEntries([...r.querySelectorAll('input,select')].map(x => [x.name, x.value]))) };
+  // Đổi danh sách chọn (VD: đổi nhà cung cấp → chỉ còn mặt hàng của nhà cung cấp đó)
+  const setOptions = (o) => { opts = o; for (const sel of box.querySelectorAll('select[name=item]')) { const v = sel.value; sel.replaceChildren(...o.map(([k, l]) => h('option', { value: k }, l))); if (o.some(([k]) => String(k) === v)) sel.value = v; } };
+  return { el: h('div', { style: 'grid-column:1/-1' }, box, btn('+ Thêm dòng', add)), setOptions, read: () => [...box.children].map(r => Object.fromEntries([...r.querySelectorAll('input,select')].map(x => [x.name, x.value]))) };
 };
 
 // =========================== 03. DANH MỤC SẢN XUẤT ===========================
@@ -166,30 +169,73 @@ async function pagePartners(root, kind) {
   const rows = await api('/api/partners?kind=' + kind);
   const can = ['manage_catalog', 'purchase', 'sell', 'account'].some(a => state.me.actions.includes(a));
   const ncc = kind === 'ncc', W = ncc ? 'nhà cung cấp' : 'khách hàng';
-  // Nhà cung cấp và khách hàng là hai danh mục riêng: tên từng ô ghi rõ đối tượng, không chọn "loại đối tác"
+  // Mặt hàng cung cấp: mỗi dòng chọn 1 mã hàng (size / quy cách) trong danh mục — không ghi chung nhiều mặt hàng trong một ô chữ
+  const mats = ncc ? await api('/api/catalog03/items?type=nvl') : [];
+  const itemEd = ncc ? linesEditor(mats.map(m => [m.id, `${m.code} · ${m.name} (${m.unit})`]), { itemLabel: 'Mã hàng trong danh mục (đúng size)', fields: [
+    { name: 'supplier_item_code', label: 'Mã hàng của nhà cung cấp', type: 'text', placeholder: 'VD: PN-H06' }, { name: 'supplier_item_name', label: 'Tên hàng theo nhà cung cấp', type: 'text', placeholder: 'VD: Lưỡi Owner size 6' },
+    { name: 'supplier_brand', label: 'Thương hiệu hàng của NCC', type: 'text', placeholder: 'VD: Owner' }] }) : null;
   const f = h('form', { class: 'form-grid' }, h('input', { type: 'hidden', name: 'kind', value: kind }),
-    fieldH(`Mã ${W} *`, h('input', { name: 'code', required: true, placeholder: ncc ? 'VD: NCC-LUOI' : 'VD: KH-DL01' }), 'Chữ không dấu, số, dấu . _ -'),
-    fieldH(`Tên ${W} *`, h('input', { name: 'name', required: true, placeholder: ncc ? 'VD: Công ty TNHH Lưỡi câu Phương Nam' : 'VD: Đại lý Câu cá Hồng Hà' }), 'Tên đầy đủ theo giấy phép kinh doanh'),
-    fieldH(`Mã số thuế ${W}`, h('input', { name: 'tax_code', inputmode: 'numeric' }), `Không tạo trùng: một mã số thuế chỉ có một hồ sơ ${W}`),
-    ncc ? fieldH('Tên sản phẩm / nguyên vật liệu cung cấp *', h('input', { name: 'supply_products', required: true, placeholder: 'VD: Lưỡi câu số 6, số 8; dây cước' }), 'Hàng hóa, nguyên vật liệu sản xuất mua của nhà cung cấp này') : null,
-    ncc ? fieldH('Thương hiệu hàng cung cấp', h('input', { name: 'supply_brands', placeholder: 'VD: Owner, Gamakatsu' }), 'Thương hiệu in trên hàng của nhà cung cấp (không phải thương hiệu của công ty)') : null,
+    fieldH(`Mã ${W} *`, h('input', { name: 'code', required: true, autocomplete: 'off', placeholder: ncc ? 'VD: NCC-LUOI' : 'VD: KH-DL01' }), 'Chữ không dấu, số, dấu . _ -'),
+    fieldH(`Tên ${W} *`, h('input', { name: 'name', required: true, autocomplete: 'off', placeholder: ncc ? 'VD: Công ty TNHH Lưỡi câu Phương Nam' : 'VD: Đại lý Câu cá Hồng Hà' }), 'Tên đầy đủ theo giấy phép kinh doanh'),
+    fieldH(`Mã số thuế ${W}`, h('input', { name: 'tax_code', inputmode: 'numeric', autocomplete: 'off' }), `Không tạo trùng: một mã số thuế chỉ có một hồ sơ ${W}`),
     field(`Địa chỉ ${W}`, h('input', { name: 'address' })), field(`Điện thoại ${W}`, h('input', { name: 'phone', inputmode: 'tel' })),
     field(ncc ? 'Người liên hệ bên nhà cung cấp' : 'Người liên hệ bên khách hàng', h('input', { name: 'contact' })),
     fieldH(ncc ? 'Hạn thanh toán cho nhà cung cấp (ngày)' : 'Hạn khách hàng thanh toán (ngày)', h('input', { name: 'pay_days', type: 'number', min: 0 }), ncc ? 'Số ngày công ty được nợ' : 'Số ngày khách được nợ'),
     ncc ? null : fieldH('Khách gia công OEM', select('is_oem', [['', 'Không'], ['1', 'Có']]), 'Có = khách đặt gia công hàng mang thương hiệu của khách'),
+    ncc ? h('div', { class: 'sub-head', style: 'grid-column:1/-1' }, h('b', {}, 'Mặt hàng cung cấp *'), h('span', { class: 'muted small' }, ' — mỗi dòng một mã hàng / size trong 03 → Danh mục nguyên vật liệu; mã nội bộ và mã hàng của nhà cung cấp ghi riêng. Chưa có mã? Tạo ở danh mục nguyên vật liệu trước.')) : null,
+    ncc ? itemEd.el : null,
     submitBtn(ncc ? 'Thêm nhà cung cấp hàng hóa, nguyên vật liệu sản xuất' : 'Thêm khách hàng'));
+  f.addEventListener('submit', async (e) => { e.preventDefault(); const b = formObj(f);
+    if (ncc) { b.items = itemEd.read().filter(l => l.item).map(l => ({ material_id: l.item, supplier_item_code: l.supplier_item_code, supplier_item_name: l.supplier_item_name, supplier_brand: l.supplier_brand }));
+      for (const k of ['item', 'supplier_item_code', 'supplier_item_name', 'supplier_brand']) delete b[k]; }
+    if (await tx(f.querySelector('button[type=submit]'), '/api/partners', b, `Đã thêm ${W}`)) render(); });
   { const sb = f.querySelector('button[type=submit]'); sb.style.whiteSpace = 'normal'; sb.style.height = 'auto'; sb.style.minHeight = '34px'; sb.style.padding = '6px 18px'; if (sb.parentElement !== f) sb.parentElement.style.gridColumn = 'span 2'; }
-  f.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(f.querySelector('button[type=submit]'), '/api/partners', formObj(f), `Đã thêm ${W}`)) render(); });
   const side = kind === 'ncc' ? 'phai_tra' : 'phai_thu';
   const brs = kind === 'khach_hang' ? (await api('/api/brands?active=1').catch(() => ({ rows: [] }))).rows : [];
   const brandsOf = (p) => brs.filter(b => b.owner_customer_id === p.id || b.partners.some(x => x.customer_id === p.id));
   put(root, card(ncc ? 'Danh mục nhà cung cấp' : 'Danh mục khách hàng', ncc ? 'Danh mục riêng cho mua hàng hóa, nguyên vật liệu sản xuất và công nợ phải trả — tách riêng với khách hàng; không tạo trùng (kiểm tra mã số thuế)' : 'Danh mục riêng cho bán hàng, gia công OEM và công nợ phải thu — tách riêng với nhà cung cấp; không tạo trùng (kiểm tra mã số thuế)', can ? f : null,
-    pad(h('div', { class: 'scroll' }, h('table', { class: 'mini cards' }, h('thead', {}, h('tr', {}, [ncc ? 'Mã nhà cung cấp' : 'Mã khách hàng', ncc ? 'Tên nhà cung cấp' : 'Tên khách hàng', ncc ? 'Sản phẩm / NVL cung cấp' : 'Khách OEM', ncc ? 'Thương hiệu hàng cung cấp' : 'Thương hiệu', 'Mã số thuế', 'Điện thoại', 'Hạn thanh toán', state.me.sensitive ? (kind === 'ncc' ? 'Phải trả' : 'Phải thu') : '', 'Mã MISA'].filter(x => x !== null).map(x => h('th', { scope: 'col' }, x)))),
-      h('tbody', {}, rows.map(p => h('tr', {}, h('td', {}, p.code), h('td', {}, p.name, p.is_oem ? h('span', { class: 'pill p1', style: 'margin-left:6px' }, 'OEM') : null, p.split_from_id ? h('div', { class: 'muted small' }, p.note || '') : null), ncc ? h('td', { class: 'small' }, p.supply_products || '—') : h('td', {}, p.is_oem ? 'Có' : 'Không'),
-          ncc ? h('td', { class: 'small' }, p.supply_brands || '—') : h('td', {}, h('span', { class: 'small' }, brandsOf(p).map(b => b.name).join(', ') || '—'), ' ', btn('Thương hiệu', () => customerBrandsPanel(p))), h('td', {}, p.tax_code || '—'), h('td', {}, p.phone || '—'),
+    pad(h('div', { class: 'scroll' }, h('table', { class: 'mini cards' }, h('thead', {}, h('tr', {}, [ncc ? 'Mã nhà cung cấp' : 'Mã khách hàng', ncc ? 'Tên nhà cung cấp' : 'Tên khách hàng', ncc ? 'Mặt hàng liên kết' : 'Khách OEM', ncc ? '' : 'Thương hiệu', 'Mã số thuế', 'Điện thoại', 'Hạn thanh toán', state.me.sensitive ? (kind === 'ncc' ? 'Phải trả' : 'Phải thu') : '', 'Mã MISA'].filter(x => x !== null).map(x => h('th', { scope: 'col' }, x)))),
+      h('tbody', {}, rows.map(p => h('tr', {}, h('td', {}, p.code), h('td', {}, p.name, p.is_oem ? h('span', { class: 'pill p1', style: 'margin-left:6px' }, 'OEM') : null, p.split_from_id ? h('div', { class: 'muted small' }, p.note || '') : null), ncc ? h('td', { class: 'small' }, p.items.length ? `${p.items.length} mặt hàng: ${p.items.slice(0, 3).map(x => x.code).join(', ')}${p.items.length > 3 ? '…' : ''}` : h('span', { class: 'pill p1' }, 'Chưa liên kết'),
+            p.review_pending ? h('span', { class: 'pill p1', style: 'margin-left:6px' }, `${p.review_pending} chờ rà soát`) : null) : h('td', {}, p.is_oem ? 'Có' : 'Không'),
+          ncc ? h('td', {}, btn('Mặt hàng', () => supplierItemsPanel(p))) : h('td', {}, h('span', { class: 'small' }, brandsOf(p).map(b => b.name).join(', ') || '—'), ' ', btn('Thương hiệu', () => customerBrandsPanel(p))), h('td', {}, p.tax_code || '—'), h('td', {}, p.phone || '—'),
         h('td', { class: 'num' }, p.pay_days != null ? p.pay_days + ' ngày' : '—'), h('td', { class: 'num' }, p.debt ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); debtPanel(p, side); } }, money(p.debt[side])) : ''), h('td', {}, p.misa_code || h('span', { class: 'muted' }, 'chưa ánh xạ'))))))))));
 }
-const pageSuppliers = (root) => pagePartners(root, 'ncc');
+const pageSuppliers = async (root) => {
+  await pagePartners(root, 'ncc');
+  const rv = await api('/api/suppliers-review?status=cho_ra_soat').catch(() => []);
+  if (rv.length) root.append(section(`Tên hàng ghi chung cũ cần rà soát (${rv.length})`, ['Nhà cung cấp', 'Tên hàng ghi chung (dữ liệu cũ)', 'Gợi ý mã hàng', ''],
+    rv.map(r => [`${r.supplier_code} · ${r.supplier_name}`, r.raw_text, r.suggested_code ? `${r.suggested_code} · ${r.suggested_name}` : h('span', { class: 'muted' }, 'Chưa có gợi ý'),
+      btn('Rà soát', () => supplierItemsPanel({ id: r.supplier_id, code: r.supplier_code, name: r.supplier_name }))])));
+};
+// Mặt hàng của một nhà cung cấp: danh sách liên kết (mã nội bộ ↔ mã NCC), thêm, sửa, ngừng cung cấp; rà soát tên hàng ghi chung cũ
+const supplierItemsPanel = (p) => openPanel(`Mặt hàng cung cấp · ${p.code}`, async (body, close) => {
+  const [d, mats] = await Promise.all([api(`/api/suppliers/${p.id}/items`), api('/api/catalog03/items?type=nvl')]);
+  const reload = () => { close(); supplierItemsPanel(p); };
+  const save = async (el, path, payload, msg) => { if (await tx(el, path, payload, msg)) reload(); };
+  const linked = new Set(d.items.filter(i => i.active).map(i => i.material_id));
+  const matOpts = mats.filter(m => !linked.has(m.id)).map(m => [m.id, `${m.code} · ${m.name} (${m.unit})`]);
+  const af = h('form', { class: 'form-grid' }, field('Mã hàng trong danh mục (đúng size) *', select('material_id', matOpts)), fieldH('Mã hàng của nhà cung cấp', h('input', { name: 'supplier_item_code', autocomplete: 'off' }), 'Mỗi size một mã riêng'),
+    field('Tên hàng theo nhà cung cấp', h('input', { name: 'supplier_item_name', autocomplete: 'off' })), field('Thương hiệu hàng của NCC', h('input', { name: 'supplier_brand', autocomplete: 'off' })),
+    field('Nhà cung cấp chính của mã này', select('is_main', [['', 'Không'], ['1', 'Có']])), submitBtn('Liên kết mặt hàng'));
+  af.addEventListener('submit', (e) => { e.preventDefault(); save(af.querySelector('button[type=submit]'), `/api/suppliers/${p.id}/items`, formObj(af), 'Đã liên kết mặt hàng'); });
+  const rvRow = (r) => {
+    const sel = select('material_id', [['', '— Chọn mã hàng đúng size —']].concat(mats.map(m => [m.id, `${m.code} · ${m.name}`])), r.suggested_material_id);
+    const code = h('input', { name: 'supplier_item_code', placeholder: 'Mã NCC (nếu có)', autocomplete: 'off', style: 'width:130px' });
+    return [r.raw_text, r.status === 'cho_ra_soat' ? h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' }, sel, code) : (r.status === 'da_lien_ket' ? 'Đã liên kết' : 'Bỏ qua: ' + (r.note || '')),
+      r.status === 'cho_ra_soat' && d.can_edit ? h('div', { class: 'actions' }, btn('Liên kết', (e) => { if (!sel.value) return toast('Chọn mã hàng.', true); save(e.currentTarget, `/api/suppliers-review/${r.id}`, { material_id: sel.value, supplier_item_code: code.value }, 'Đã liên kết'); }, true),
+        btn('Bỏ qua', (e) => { const note = prompt('Lý do bỏ qua (VD: không còn mua, chưa có mã trong danh mục):'); if (note) save(e.currentTarget, `/api/suppliers-review/${r.id}`, { action: 'bo_qua', note }, 'Đã bỏ qua'); })) : ''];
+  };
+  put(body, h('p', { class: 'muted small' }, 'Mỗi dòng là một mã hàng (size / quy cách) trong danh mục nguyên vật liệu. Đơn mua, nhập kho mua ngoài và công nợ phải trả chỉ chọn được các mã đang liên kết.'),
+    h('div', { class: 'scroll' }, h('table', { class: 'mini' }, h('thead', {}, h('tr', {}, ['Mã nội bộ', 'Tên hàng (danh mục)', 'ĐVT', 'Mã hàng NCC', 'Tên theo NCC', 'Thương hiệu NCC', 'NCC chính', 'Trạng thái', ''].map(x => h('th', { scope: 'col' }, x)))),
+      h('tbody', {}, d.items.length ? d.items.map(i => h('tr', { class: i.active ? '' : 'muted' }, h('td', {}, h('b', {}, i.material_code)), h('td', {}, i.material_name), h('td', {}, i.unit), h('td', {}, i.supplier_item_code || '—'), h('td', {}, i.supplier_item_name || '—'),
+        h('td', {}, i.supplier_brand || '—'), h('td', {}, i.is_main ? 'Có' : ''), h('td', {}, i.active ? 'Đang cung cấp' : 'Ngừng cung cấp'),
+        h('td', {}, d.can_edit ? h('div', { class: 'actions' }, btn('Sửa mã NCC', (e) => { const v = prompt('Mã hàng của nhà cung cấp cho ' + i.material_code + ':', i.supplier_item_code || ''); if (v !== null) save(e.currentTarget, `/api/suppliers/items/${i.id}`, { supplier_item_code: v }, 'Đã sửa'); }),
+          btn(i.active ? 'Ngừng cung cấp' : 'Cung cấp lại', (e) => save(e.currentTarget, `/api/suppliers/items/${i.id}`, { active: !i.active }, i.active ? 'Đã ngừng (dữ liệu cũ giữ nguyên)' : 'Đã bật lại'))) : '')))
+        : [h('tr', {}, h('td', { colspan: 9, class: 'muted' }, 'Chưa liên kết mặt hàng nào.'))]))),
+    d.can_edit ? h('details', { open: !d.items.length }, h('summary', {}, 'Liên kết thêm mặt hàng'), af) : null,
+    d.review.length ? h('div', { class: 'g-sec' }, h('h3', {}, 'Tên hàng ghi chung cũ — rà soát'), d.supplier.legacy_text ? h('p', { class: 'muted small' }, `Dữ liệu cũ (giữ nguyên để đối chiếu): "${d.supplier.legacy_text}"${d.supplier.legacy_brands ? ' · thương hiệu: ' + d.supplier.legacy_brands : ''}`) : null,
+      h('table', { class: 'mini' }, h('thead', {}, h('tr', {}, ['Tên ghi chung', 'Chọn mã hàng / kết quả', ''].map(x => h('th', { scope: 'col' }, x)))), h('tbody', {}, d.review.map(r => h('tr', {}, ...rvRow(r).map(c => h('td', {}, c))))))) : null);
+});
 const pageCustomers = (root) => pagePartners(root, 'khach_hang');
 
 async function pagePurchaseRequests(root) {
@@ -208,10 +254,17 @@ async function pagePurchaseRequests(root) {
 
 async function pagePurchaseOrders(root) {
   const [rows, sup, mats, whs, reqs] = await Promise.all([api('/api/purchase-orders'), api('/api/partners?kind=ncc'), api('/api/catalog03/items?type=nvl'), api('/api/catalog/warehouses'), api('/api/purchase-requests')]);
-  const ed = linesEditor(mats.map(m => [m.id, `${m.code} · ${m.name} (${m.unit})`]), { itemLabel: 'Vật tư', fields: [{ name: 'qty', label: 'Số lượng', required: true }, { name: 'price', label: 'Đơn giá (đ)', required: true }] });
-  const f = h('form', { class: 'form-grid' }, field('Nhà cung cấp', select('supplier_id', sup.map(s => [s.id, `${s.code} · ${s.name}`]))), field('Kho nhận', select('warehouse_id', whs.map(w => [w.id, `${w.code} · ${w.name}`]))),
+  const ed = linesEditor([], { itemLabel: 'Mã hàng (đúng size) của nhà cung cấp', fields: [{ name: 'qty', label: 'Số lượng', required: true }, { name: 'price', label: 'Đơn giá (đ)', required: true }] });
+  const supSel = select('supplier_id', sup.map(s => [s.id, `${s.code} · ${s.name}`]));
+  const itemHint = h('small', { class: 'fhint' });
+  // Chỉ chọn được mã hàng đã liên kết với nhà cung cấp; hiện kèm mã hàng của nhà cung cấp
+  const loadItems = async () => { const d = await api(`/api/suppliers/${supSel.value}/items`).catch(() => ({ items: [] })); const act = d.items.filter(i => i.active);
+    ed.setOptions(act.map(i => [i.material_id, `${i.material_code} · ${i.material_name} (${i.unit})${i.supplier_item_code ? ' — mã NCC ' + i.supplier_item_code : ''}`]));
+    itemHint.textContent = act.length ? `${act.length} mặt hàng liên kết với nhà cung cấp này.` : 'Nhà cung cấp chưa liên kết mặt hàng — thêm ở 09 → Nhà cung cấp → "Mặt hàng".'; };
+  supSel.addEventListener('change', loadItems); loadItems();
+  const f = h('form', { class: 'form-grid' }, fieldH('Nhà cung cấp', supSel, ''), field('Kho nhận', select('warehouse_id', whs.map(w => [w.id, `${w.code} · ${w.name}`]))),
     field('Theo đề nghị mua', select('request_id', [['', '— (đơn mua trực tiếp)']].concat(reqs.filter(r => r.status === 'da_duyet').map(r => [r.id, `${r.code} · ${r.reason}`])))), field('Ngày đặt', h('input', { name: 'order_date', type: 'date', value: td() })),
-    field('Ngày dự kiến về', h('input', { name: 'expected_date', type: 'date' })), ed.el, submitBtn('Lập đơn mua'));
+    field('Ngày dự kiến về', h('input', { name: 'expected_date', type: 'date' })), h('div', { style: 'grid-column:1/-1' }, itemHint), ed.el, submitBtn('Lập đơn mua'));
   f.addEventListener('submit', async (e) => { e.preventDefault(); const b = formObj(f); b.lines = ed.read().filter(l => l.qty).map(l => ({ material_id: l.item, qty: l.qty, price: l.price }));
     if (await tx(f.querySelector('button[type=submit]'), '/api/purchase-orders', b, r => `Đã lập ${r.code}, chờ duyệt`)) render(); });
   const approve = (p) => async (e) => { if (await tx(e.currentTarget, `/api/purchase-orders/${p.id}/approve`, {}, 'Đã duyệt đơn mua')) render(); };
@@ -228,7 +281,7 @@ async function pagePurchaseOrders(root) {
   const ST = { cho_duyet: 'Chờ duyệt', da_duyet: 'Đã duyệt', dang_nhan: 'Đang nhận', da_nhan_du: 'Đã nhận đủ', huy: 'Hủy' };
   put(root, card('Đơn mua hàng', 'Đơn mua phải được duyệt; hàng về lập phiếu nhập liên kết đơn mua, thủ kho ký số thực nhận → công nợ phải trả', canDo('purchase') ? f : null),
     section('Danh sách đơn mua', ['Số', 'Ngày', 'Nhà cung cấp', 'Kho', 'Hàng (đã nhận / đặt)', state.me.sensitive ? 'Giá trị' : '', 'Trạng thái', ''], rows.map(p => [p.code, dmy(p.order_date), p.supplier_name, p.warehouse_code,
-      h('span', { class: 'small' }, p.lines.map(l => `${l.code}: ${nf(l.received_qty)}/${nf(l.qty)}`).join(' · ')), p.total != null ? money(p.total) : '', ST[p.status],
+      h('span', { class: 'small' }, p.lines.map(l => `${l.code}${l.supplier_item_code ? " (" + l.supplier_item_code + ")" : ""}: ${nf(l.received_qty)}/${nf(l.qty)}`).join(' · ')), p.total != null ? money(p.total) : '', ST[p.status],
       h('div', { class: 'actions' }, p.can_approve ? btn('Duyệt', approve(p), true) : null, p.can_receive ? btn('Hàng về', receive(p)) : null)])));
 }
 

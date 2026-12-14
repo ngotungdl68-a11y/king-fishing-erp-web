@@ -266,12 +266,22 @@ async function pageStock(root) {
     khach_gia_cong: 'Vật tư thuộc sở hữu khách gia công (OEM), không tính vào giá vốn của công ty.', btp_tu_san_xuat: 'Chọn lệnh sản xuất đã tạo ra bán thành phẩm này.', chuyen_noi_bo: 'Phải lập tại 03 → Danh mục nguyên vật liệu → "Chuyển hàng kinh doanh sang nguyên vật liệu".', khac: 'Ghi rõ lý do ở ô Ghi chú.' };
   const typeSel = select('move_type', [['xuat', 'Phiếu xuất'], ['nhap', 'Phiếu nhập']]);
   const srcBox = h('label', { class: 'fh' }, 'Loại nhập kho', srcSel, srcHint), ownerBox = field('Khách hàng sở hữu vật tư', ownerSel), orderBox = field('Lệnh sản xuất tạo bán thành phẩm', orderSel);
-  const syncSrc = () => { const nhap = typeSel.value === 'nhap'; srcBox.hidden = !nhap; ownerBox.hidden = !nhap || srcSel.value !== 'khach_gia_cong'; orderBox.hidden = !nhap || srcSel.value !== 'btp_tu_san_xuat'; srcHint.textContent = HINT[srcSel.value] || ''; };
-  typeSel.addEventListener('change', syncSrc); srcSel.addEventListener('change', syncSrc);
+  // Nhập mua ngoài: chọn nhà cung cấp → chỉ còn các mã hàng (đúng size) đã liên kết với nhà cung cấp đó
+  const supSel = select('supplier_id', [['', '— Chọn nhà cung cấp —']].concat(partnersAll.filter(p => p.kind === 'ncc').map(p => [p.id, `${p.code} · ${p.name}`]))), supBox = field('Nhà cung cấp', supSel);
+  const matSel = select('material_id', materials.map(m => [m.id, `${m.code} · ${m.name} (${m.unit})`]));
+  const fillMat = async () => {
+    const buy = typeSel.value === 'nhap' && srcSel.value === 'mua_ngoai';
+    if (!buy || !supSel.value) { const v = matSel.value; matSel.replaceChildren(...materials.map(m => h('option', { value: m.id }, `${m.code} · ${m.name} (${m.unit})`))); matSel.value = v; return; }
+    const d = await api(`/api/suppliers/${supSel.value}/items`).catch(() => ({ items: [] }));
+    matSel.replaceChildren(...d.items.filter(i => i.active).map(i => h('option', { value: i.material_id }, `${i.material_code} · ${i.material_name} (${i.unit})${i.supplier_item_code ? ' — mã NCC ' + i.supplier_item_code : ''}`)));
+  };
+  const syncSrc = () => { const nhap = typeSel.value === 'nhap'; srcBox.hidden = !nhap; ownerBox.hidden = !nhap || srcSel.value !== 'khach_gia_cong'; orderBox.hidden = !nhap || srcSel.value !== 'btp_tu_san_xuat';
+    supBox.hidden = !nhap || srcSel.value !== 'mua_ngoai'; srcHint.textContent = HINT[srcSel.value] || ''; fillMat(); };
+  typeSel.addEventListener('change', syncSrc); srcSel.addEventListener('change', syncSrc); supSel.addEventListener('change', fillMat);
   const form = h('form', { class: 'form-grid' },
-    field('Loại phiếu', typeSel), srcBox, ownerBox, orderBox,
+    field('Loại phiếu', typeSel), srcBox, supBox, ownerBox, orderBox,
     field('Kho', select('warehouse_id', warehouses.map(w => [w.id, `${w.code} · ${w.name}`]))),
-    field('Vật tư', select('material_id', materials.map(m => [m.id, `${m.code} · ${m.name} (${m.unit})`]))),
+    field('Vật tư (mã hàng đúng size)', matSel),
     field('Số lượng', h('input', { name: 'quantity', type: 'number', min: 0, step: 'any', required: true })),
     money ? field('Đơn giá (₫, để trống = theo danh mục)', h('input', { name: 'unit_price', type: 'number', min: 0 })) : null,
     field('Người nhận (ký nhận)', select('receiver_id', people.filter(p => p.id !== state.me.user.id).map(p => [p.id, p.full_name]))),
@@ -281,7 +291,7 @@ async function pageStock(root) {
   syncSrc();
   form.addEventListener('submit', async (e) => {
     e.preventDefault(); const btn = form.querySelector('button[type=submit]'); if (btn.disabled) return;
-    const v = Object.fromEntries(new FormData(form)); if (v.move_type !== 'nhap') { delete v.source; delete v.owner_customer_id; delete v.order_id; }
+    const v = Object.fromEntries(new FormData(form)); if (v.move_type !== 'nhap') { delete v.source; delete v.owner_customer_id; delete v.order_id; delete v.supplier_id; }
     btn.disabled = true; btn.textContent = 'Đang ghi nhận…';
     try { const r = await api('/api/stock/moves', { method: 'POST', key: formKey, body: v }); formKey = newKey(); toast('Đã lập ' + r.code + ', chờ người nhận ký'); render(); }
     catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = 'Lập phiếu'; }
