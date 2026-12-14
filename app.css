@@ -323,3 +323,9 @@ dl.kv dt { color: var(--muted, #6b7280); } dl.kv dd { margin: 0; }
 }
 .brand-field .brand-extra { display: flex; flex-direction: column; gap: 2px; font-weight: 400; }
 .brand-field .brand-extra .fhint { color: var(--muted, #6b7280); font-size: 12.5px; }
+/* Nút trong form (VD "Thêm nhà cung cấp…", "Lập kế hoạch") nằm ngang hàng với các ô nhập, không tụt xuống hàng chữ giải thích */
+@supports (grid-template-rows: subgrid) {
+  .form-grid > :is(div, span):has(> button) { display: grid !important; grid-row: span 3; grid-template-rows: subgrid; row-gap: 4px; align-self: stretch; }
+  .form-grid > :is(div, span):has(> button) > * { grid-row: 2; align-self: start; justify-self: start; }
+  .form-grid > button { grid-row: span 1; align-self: start; }
+}

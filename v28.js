@@ -178,7 +178,7 @@ async function pagePartners(root, kind) {
     fieldH(ncc ? 'Hạn thanh toán cho nhà cung cấp (ngày)' : 'Hạn khách hàng thanh toán (ngày)', h('input', { name: 'pay_days', type: 'number', min: 0 }), ncc ? 'Số ngày công ty được nợ' : 'Số ngày khách được nợ'),
     ncc ? null : fieldH('Khách gia công OEM', select('is_oem', [['', 'Không'], ['1', 'Có']]), 'Có = khách đặt gia công hàng mang thương hiệu của khách'),
     submitBtn(ncc ? 'Thêm nhà cung cấp hàng hóa, nguyên vật liệu sản xuất' : 'Thêm khách hàng'));
-  { const sb = f.querySelector('button[type=submit]'); sb.style.whiteSpace = 'normal'; sb.style.height = 'auto'; sb.style.minHeight = '40px'; sb.style.padding = '8px 18px'; if (sb.parentElement !== f) sb.parentElement.style.gridColumn = 'span 2'; }
+  { const sb = f.querySelector('button[type=submit]'); sb.style.whiteSpace = 'normal'; sb.style.height = 'auto'; sb.style.minHeight = '34px'; sb.style.padding = '6px 18px'; if (sb.parentElement !== f) sb.parentElement.style.gridColumn = 'span 2'; }
   f.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(f.querySelector('button[type=submit]'), '/api/partners', formObj(f), `Đã thêm ${W}`)) render(); });
   const side = kind === 'ncc' ? 'phai_tra' : 'phai_thu';
   const brs = kind === 'khach_hang' ? (await api('/api/brands?active=1').catch(() => ({ rows: [] }))).rows : [];
