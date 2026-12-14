@@ -165,17 +165,28 @@ async function pageNpd(root) {
 async function pagePartners(root, kind) {
   const rows = await api('/api/partners?kind=' + kind);
   const can = ['manage_catalog', 'purchase', 'sell', 'account'].some(a => state.me.actions.includes(a));
-  const f = h('form', { class: 'form-grid' }, field('Mã', h('input', { name: 'code', required: true })), field('Tên', h('input', { name: 'name', required: true })),
-    field('Loại', select('kind', kind === 'ncc' ? [['ncc', 'Nhà cung cấp'], ['ca_hai', 'Cả khách hàng và nhà cung cấp']] : [['khach_hang', 'Khách hàng'], ['ca_hai', 'Cả khách hàng và nhà cung cấp']])),
-    field('Mã số thuế', h('input', { name: 'tax_code' })), field('Địa chỉ', h('input', { name: 'address' })), field('Điện thoại', h('input', { name: 'phone' })), field('Người liên hệ', h('input', { name: 'contact' })),
-    field('Hạn thanh toán (ngày)', h('input', { name: 'pay_days', type: 'number', min: 0 })), kind === 'khach_hang' ? field('Khách OEM', select('is_oem', [['', 'Không'], ['1', 'Có']])) : null, submitBtn('Thêm đối tác'));
-  f.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(f.querySelector('button[type=submit]'), '/api/partners', formObj(f), 'Đã thêm đối tác')) render(); });
+  const ncc = kind === 'ncc', W = ncc ? 'nhà cung cấp' : 'khách hàng';
+  // Nhà cung cấp và khách hàng là hai danh mục riêng: tên từng ô ghi rõ đối tượng, không chọn "loại đối tác"
+  const f = h('form', { class: 'form-grid' }, h('input', { type: 'hidden', name: 'kind', value: kind }),
+    fieldH(`Mã ${W} *`, h('input', { name: 'code', required: true, placeholder: ncc ? 'VD: NCC-LUOI' : 'VD: KH-DL01' }), 'Chữ không dấu, số, dấu . _ -'),
+    fieldH(`Tên ${W} *`, h('input', { name: 'name', required: true, placeholder: ncc ? 'VD: Công ty TNHH Lưỡi câu Phương Nam' : 'VD: Đại lý Câu cá Hồng Hà' }), 'Tên đầy đủ theo giấy phép kinh doanh'),
+    fieldH(`Mã số thuế ${W}`, h('input', { name: 'tax_code', inputmode: 'numeric' }), `Không tạo trùng: một mã số thuế chỉ có một hồ sơ ${W}`),
+    ncc ? fieldH('Tên sản phẩm / nguyên vật liệu cung cấp *', h('input', { name: 'supply_products', required: true, placeholder: 'VD: Lưỡi câu số 6, số 8; dây cước' }), 'Hàng hóa, nguyên vật liệu sản xuất mua của nhà cung cấp này') : null,
+    ncc ? fieldH('Thương hiệu hàng cung cấp', h('input', { name: 'supply_brands', placeholder: 'VD: Owner, Gamakatsu' }), 'Thương hiệu in trên hàng của nhà cung cấp (không phải thương hiệu của công ty)') : null,
+    field(`Địa chỉ ${W}`, h('input', { name: 'address' })), field(`Điện thoại ${W}`, h('input', { name: 'phone', inputmode: 'tel' })),
+    field(ncc ? 'Người liên hệ bên nhà cung cấp' : 'Người liên hệ bên khách hàng', h('input', { name: 'contact' })),
+    fieldH(ncc ? 'Hạn thanh toán cho nhà cung cấp (ngày)' : 'Hạn khách hàng thanh toán (ngày)', h('input', { name: 'pay_days', type: 'number', min: 0 }), ncc ? 'Số ngày công ty được nợ' : 'Số ngày khách được nợ'),
+    ncc ? null : fieldH('Khách gia công OEM', select('is_oem', [['', 'Không'], ['1', 'Có']]), 'Có = khách đặt gia công hàng mang thương hiệu của khách'),
+    submitBtn(ncc ? 'Thêm nhà cung cấp hàng hóa, nguyên vật liệu sản xuất' : 'Thêm khách hàng'));
+  { const sb = f.querySelector('button[type=submit]'); sb.style.whiteSpace = 'normal'; sb.style.height = 'auto'; sb.style.minHeight = '40px'; sb.style.padding = '8px 18px'; if (sb.parentElement !== f) sb.parentElement.style.gridColumn = 'span 2'; }
+  f.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(f.querySelector('button[type=submit]'), '/api/partners', formObj(f), `Đã thêm ${W}`)) render(); });
   const side = kind === 'ncc' ? 'phai_tra' : 'phai_thu';
   const brs = kind === 'khach_hang' ? (await api('/api/brands?active=1').catch(() => ({ rows: [] }))).rows : [];
   const brandsOf = (p) => brs.filter(b => b.owner_customer_id === p.id || b.partners.some(x => x.customer_id === p.id));
-  put(root, card(kind === 'ncc' ? 'Danh mục nhà cung cấp' : 'Danh mục khách hàng', 'Một danh mục đối tác dùng chung cho mua hàng, bán hàng, OEM và công nợ — không tạo trùng (kiểm tra mã số thuế)', can ? f : null,
-    pad(h('div', { class: 'scroll' }, h('table', { class: 'mini cards' }, h('thead', {}, h('tr', {}, ['Mã', 'Tên', 'Loại', kind === 'khach_hang' ? 'Thương hiệu' : null, 'Mã số thuế', 'Điện thoại', 'Hạn TT', state.me.sensitive ? (kind === 'ncc' ? 'Phải trả' : 'Phải thu') : '', 'Mã MISA'].filter(x => x !== null).map(x => h('th', { scope: 'col' }, x)))),
-      h('tbody', {}, rows.map(p => h('tr', {}, h('td', {}, p.code), h('td', {}, p.name, p.is_oem ? h('span', { class: 'pill p1', style: 'margin-left:6px' }, 'OEM') : null), h('td', {}, p.kind_label), kind === 'khach_hang' ? h('td', {}, h('span', { class: 'small' }, brandsOf(p).map(b => b.name).join(', ') || '—'), ' ', btn('Thương hiệu', () => customerBrandsPanel(p))) : null, h('td', {}, p.tax_code || '—'), h('td', {}, p.phone || '—'),
+  put(root, card(ncc ? 'Danh mục nhà cung cấp' : 'Danh mục khách hàng', ncc ? 'Danh mục riêng cho mua hàng hóa, nguyên vật liệu sản xuất và công nợ phải trả — tách riêng với khách hàng; không tạo trùng (kiểm tra mã số thuế)' : 'Danh mục riêng cho bán hàng, gia công OEM và công nợ phải thu — tách riêng với nhà cung cấp; không tạo trùng (kiểm tra mã số thuế)', can ? f : null,
+    pad(h('div', { class: 'scroll' }, h('table', { class: 'mini cards' }, h('thead', {}, h('tr', {}, [ncc ? 'Mã nhà cung cấp' : 'Mã khách hàng', ncc ? 'Tên nhà cung cấp' : 'Tên khách hàng', ncc ? 'Sản phẩm / NVL cung cấp' : 'Khách OEM', ncc ? 'Thương hiệu hàng cung cấp' : 'Thương hiệu', 'Mã số thuế', 'Điện thoại', 'Hạn thanh toán', state.me.sensitive ? (kind === 'ncc' ? 'Phải trả' : 'Phải thu') : '', 'Mã MISA'].filter(x => x !== null).map(x => h('th', { scope: 'col' }, x)))),
+      h('tbody', {}, rows.map(p => h('tr', {}, h('td', {}, p.code), h('td', {}, p.name, p.is_oem ? h('span', { class: 'pill p1', style: 'margin-left:6px' }, 'OEM') : null, p.split_from_id ? h('div', { class: 'muted small' }, p.note || '') : null), ncc ? h('td', { class: 'small' }, p.supply_products || '—') : h('td', {}, p.is_oem ? 'Có' : 'Không'),
+          ncc ? h('td', { class: 'small' }, p.supply_brands || '—') : h('td', {}, h('span', { class: 'small' }, brandsOf(p).map(b => b.name).join(', ') || '—'), ' ', btn('Thương hiệu', () => customerBrandsPanel(p))), h('td', {}, p.tax_code || '—'), h('td', {}, p.phone || '—'),
         h('td', { class: 'num' }, p.pay_days != null ? p.pay_days + ' ngày' : '—'), h('td', { class: 'num' }, p.debt ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); debtPanel(p, side); } }, money(p.debt[side])) : ''), h('td', {}, p.misa_code || h('span', { class: 'muted' }, 'chưa ánh xạ'))))))))));
 }
 const pageSuppliers = (root) => pagePartners(root, 'ncc');
