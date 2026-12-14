@@ -276,3 +276,12 @@ label.fh .fhint { color: var(--muted, #6b7280); font-size: 12.5px; line-height: 
 .onb-list li { margin: 6px 0; }
 /* Liên kết KHSX → LSX: nhãn lệnh ngoài kế hoạch (cam) */
 .pill.off-plan { background: #fff1e0; color: #a14b00; border: 1px solid #f3b36b; font-weight: 600; }
+/* 4 mục đích sản xuất: chữ đầy đủ, không cắt cụt; nhãn màu phân biệt */
+.purpose-field { grid-column: 1 / -1; min-width: 0; }
+.purpose-sel { width: 100%; white-space: normal; text-overflow: clip; }
+@media (max-width: 700px) { .purpose-field { grid-column: 1 / -1; } }
+.pill.pur-kinh_doanh { background: #E8F0FB; color: #1D4ED8; }
+.pill.pur-don_hang { background: #E7F6EC; color: #157F3B; }
+.pill.pur-oem { background: #F3E8FF; color: #7E22CE; }
+.pill.pur-thu_nghiem { background: #FFF7D6; color: #8A6100; }
+.oem-note { background: #FFF4E5; border: 1px solid #F3B36B; border-left: 4px solid #E07B00; color: #8A4200; padding: 8px 10px; border-radius: 6px; font-weight: 600; }
