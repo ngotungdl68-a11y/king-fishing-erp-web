@@ -231,3 +231,7 @@ ul.plain{margin:0;padding-left:18px;font-size:13px}
 .adj-checks h3{margin:0 0 8px;font-size:14px;color:var(--navy)}
 .adj-block{color:var(--red);font-size:13px;margin:8px 0;padding-left:18px}
 .adj-warn{color:#8A4B00;font-size:13px;margin:8px 0;padding-left:18px}
+
+/* V2.8: ô nhập có mô tả chi tiết */
+label.fh { display: flex; flex-direction: column; gap: 4px; }
+label.fh .fhint { color: var(--muted, #6b7280); font-size: 12.5px; line-height: 1.35; font-weight: 400; }

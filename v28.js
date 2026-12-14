@@ -11,6 +11,8 @@ const btn = (label, onclick, primary) => h('button', { class: 'btn' + (primary ?
 const submitBtn = (label) => h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, label));
 const card = (title, note, ...kids) => h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, title), note ? h('span', { class: 'muted small' }, note) : null), ...kids);
 const pad = (...kids) => h('div', { style: 'padding:0 14px 14px' }, ...kids);
+// Ô nhập có tên rõ ràng + dòng mô tả nhỏ bên dưới + ví dụ gợi ý trong ô
+const fieldH = (label, input, hint, example) => { if (example && input.tagName === 'INPUT') input.placeholder = example; return h('label', { class: 'fh' }, label, input, hint ? h('small', { class: 'fhint' }, hint) : null); };
 const isAcc = () => ['account', 'approve', 'lock'].some(a => state.me.actions.includes(a)) || state.me.sensitive;
 const linesEditor = (opts, cols) => { // dòng hàng động: [{name,label,type}]
   const box = h('div', { class: 'lines' });
@@ -26,22 +28,37 @@ async function pageMatList(root, type) {
   const [rows, conv, fin, whs] = await Promise.all([api('/api/catalog03/items?type=' + type), isBtp ? [] : api('/api/conversions'), isBtp ? [] : api('/api/catalog03/finished'), api('/api/catalog/warehouses')]);
   const CAT = { chinh: 'NVL chính', phu: 'Vật tư phụ', bao_bi: 'Bao bì', ban_thanh_pham: 'Bán thành phẩm' }, MET = { dinh_muc: 'Theo định mức', chu_ky: 'Theo chu kỳ', dong_goi: 'Theo số hộp' };
   const add = canDo('manage_catalog') ? (() => {
-    const f = h('form', { class: 'form-grid' }, field('Mã', h('input', { name: 'code', required: true })), field('Tên', h('input', { name: 'name', required: true })), field('Đơn vị nhập / tồn', h('input', { name: 'unit', required: true })),
-      isBtp ? null : field('Nhóm', select('category', [['chinh', 'NVL chính'], ['phu', 'Vật tư phụ tiêu hao'], ['bao_bi', 'Bao bì']])),
-      isBtp ? null : field('Cách tính tiêu hao', select('consume_method', [['dinh_muc', 'Theo định mức từng bộ'], ['chu_ky', 'Theo chu kỳ sử dụng'], ['dong_goi', 'Theo số hộp khi đóng gói']])),
-      field('Đơn vị sử dụng', h('input', { name: 'use_unit' })), field('Hệ số quy đổi', h('input', { name: 'conv_factor', type: 'number', step: 'any', min: 0 })), field('Tồn tối thiểu', h('input', { name: 'min_stock', type: 'number', min: 0 })),
-      state.me.sensitive ? field('Giá vốn (đ)', h('input', { name: 'unit_price', type: 'number', min: 0 })) : null, submitBtn(isBtp ? 'Thêm bán thành phẩm' : 'Thêm nguyên vật liệu'));
+    const W = isBtp ? 'bán thành phẩm' : 'nguyên vật liệu';
+    const f = h('form', { class: 'form-grid' },
+      fieldH(`Mã ${W} *`, h('input', { name: 'code', required: true }), 'Viết liền, chỉ gồm chữ, số, dấu - _ . (không dấu tiếng Việt). Không trùng mã đã có.', isBtp ? 'VD: BTP-THEO-RS6' : 'VD: LUOI-06'),
+      fieldH(`Tên ${W} *`, h('input', { name: 'name', required: true }), isBtp ? 'Tên hàng làm dở, ghi rõ đã qua công đoạn nào.' : 'Tên đầy đủ, ghi rõ quy cách (cỡ, độ dày, màu…).', isBtp ? 'VD: Thẻo RS #6 đã buộc lưỡi, chưa hoàn thiện' : 'VD: Lưỡi câu #6 thép carbon'),
+      fieldH('Đơn vị tính khi nhập kho *', h('input', { name: 'unit', required: true }), 'Đơn vị ghi trên phiếu nhập và dùng để theo dõi tồn kho.', isBtp ? 'VD: bộ, cái' : 'VD: cái, cuộn, m, kg'),
+      isBtp ? null : fieldH('Nhóm vật tư', select('category', [['chinh', 'NVL chính (lưỡi, cước…)'], ['phu', 'Vật tư phụ tiêu hao (keo, dây dù…)'], ['bao_bi', 'Bao bì (hộp, tem, mã vạch…)']]), 'NVL chính tạo nên sản phẩm; vật tư phụ dùng ít, khó đo theo từng bộ; bao bì dùng khi đóng gói.'),
+      isBtp ? null : fieldH('Cách tính tiêu hao', select('consume_method', [['dinh_muc', 'Theo định mức từng bộ'], ['chu_ky', 'Theo chu kỳ sử dụng'], ['dong_goi', 'Theo số hộp khi đóng gói']]), 'Định mức từng bộ: lưỡi, cước. Chu kỳ: keo, dây dù (cấp một lần dùng nhiều ngày). Số hộp: hộp, tem.'),
+      fieldH('Đơn vị khi sử dụng', h('input', { name: 'use_unit' }), 'Chỉ nhập khi sản xuất dùng đơn vị khác đơn vị nhập kho. Bỏ trống nếu giống nhau.', 'VD: nhập theo m, dùng theo cm'),
+      fieldH('Hệ số quy đổi', h('input', { name: 'conv_factor', type: 'number', step: 'any', min: 0 }), '1 đơn vị nhập kho bằng bao nhiêu đơn vị sử dụng. Bỏ trống nếu không quy đổi.', 'VD: 1 m = 100 cm → nhập 100'),
+      fieldH('Tồn kho tối thiểu', h('input', { name: 'min_stock', type: 'number', min: 0 }), 'Tồn xuống dưới mức này thì phần mềm cảnh báo cần mua thêm. Tính theo đơn vị nhập kho.', 'VD: 20000'),
+      state.me.sensitive ? fieldH('Giá vốn (đồng / 1 đơn vị nhập)', h('input', { name: 'unit_price', type: 'number', min: 0 }), 'Giá mua bình quân của 1 đơn vị nhập kho, dùng để tính giá thành. Chỉ kế toán, quản lý thấy.', 'VD: 350') : null,
+      submitBtn(isBtp ? 'Thêm bán thành phẩm' : 'Thêm nguyên vật liệu'));
     f.addEventListener('submit', async (e) => { e.preventDefault(); const b = formObj(f); if (isBtp) { b.category = 'ban_thanh_pham'; b.consume_method = 'dinh_muc'; }
       try { await api('/api/catalog/materials', { method: 'POST', body: b }); toast('Đã thêm'); render(); } catch (err) { toast(err.message, true); } });
     return f;
   })() : null;
   const convCard = !isBtp ? (() => {
     const goods = fin.filter(k => k.kind === 'hang_hoa');
-    const f = h('form', { class: 'form-grid' }, field('Hàng kinh doanh', select('sku_id', goods.map(k => [k.id, `${k.code} · ${k.name}`]))), field('Kho xuất', select('from_warehouse_id', whs.map(w => [w.id, `${w.code} · ${w.name}`]))),
-      field('Số lượng', h('input', { name: 'qty', type: 'number', min: 0, step: 'any', required: true })), field('Thành nguyên vật liệu', select('material_id', rows.map(m => [m.id, `${m.code} · ${m.name}`]))),
-      field('Hệ số quy đổi', h('input', { name: 'factor', type: 'number', step: 'any', min: 0, value: 1 })), field('Kho nhận', select('to_warehouse_id', whs.map(w => [w.id, `${w.code} · ${w.name}`]))),
-      field('Nguồn gốc (hóa đơn, lô mua…)', h('input', { name: 'origin' })), field('Lý do', h('input', { name: 'reason', required: true })),
-      state.me.sensitive ? field('Đơn giá kế thừa (bỏ trống = theo giá vốn)', h('input', { name: 'unit_value', type: 'number', min: 0 })) : null, submitBtn('Lập phiếu chuyển đổi'));
+    const whOpts = whs.map(w => [w.id, `${w.code} · ${w.name}`]);
+    const k03 = whs.find(w => w.function === 'kinh_doanh'), k01 = whs.find(w => w.function === 'vat_tu');
+    const f = h('form', { class: 'form-grid' },
+      fieldH('Mặt hàng kinh doanh cần chuyển *', select('sku_id', goods.map(k => [k.id, `${k.code} · ${k.name}`])), 'Hàng mua về để bán, nay đem dùng làm nguyên vật liệu sản xuất.'),
+      fieldH('Kho đang chứa hàng (kho xuất)', select('from_warehouse_id', whOpts, k03 && k03.id), 'Kho hiện có hàng kinh doanh này, thường là kho hàng kinh doanh.'),
+      fieldH('Số lượng hàng chuyển *', h('input', { name: 'qty', type: 'number', min: 0, step: 'any', required: true }), 'Tính theo đơn vị của mặt hàng kinh doanh. Không được vượt tồn khả dụng.', 'VD: 100'),
+      fieldH('Chuyển thành nguyên vật liệu *', select('material_id', rows.map(m => [m.id, `${m.code} · ${m.name}`])), 'Mã nguyên vật liệu sẽ nhận hàng. Chưa có mã thì thêm ở bảng trên trước.'),
+      fieldH('Hệ số quy đổi', h('input', { name: 'factor', type: 'number', step: 'any', min: 0, value: 1 }), '1 đơn vị hàng kinh doanh = bao nhiêu đơn vị nguyên vật liệu. Cùng đơn vị thì để 1.', 'VD: 1 hộp = 10 cái → nhập 10'),
+      fieldH('Kho nhận nguyên vật liệu', select('to_warehouse_id', whOpts, k01 && k01.id), 'Kho vật tư nhận hàng; thủ kho của kho này phải ký nhận.'),
+      fieldH('Nguồn gốc hàng', h('input', { name: 'origin' }), 'Hóa đơn mua, lô hàng, nhà cung cấp… Bỏ trống thì ghi theo tồn kho hiện có.', 'VD: Hóa đơn 0001234, lô tháng 11'),
+      fieldH('Lý do chuyển đổi *', h('input', { name: 'reason', required: true }), 'Vì sao đem hàng kinh doanh vào sản xuất. Người duyệt sẽ xem lý do này.', 'VD: Thiếu hộp thẻo cho lệnh LSX-…'),
+      state.me.sensitive ? fieldH('Đơn giá kế thừa (đồng / 1 đơn vị hàng)', h('input', { name: 'unit_value', type: 'number', min: 0 }), 'Bỏ trống để phần mềm lấy giá vốn hiện có của mặt hàng. Chỉ nhập khi cần dùng giá khác.', 'VD: 12000') : null,
+      submitBtn('Lập phiếu chuyển đổi'));
     f.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(f.querySelector('button[type=submit]'), '/api/conversions', formObj(f), r => `Đã lập ${r.code}, chờ duyệt`)) render(); });
     const decide = (c, ok) => async (e) => { const note = ok ? '' : prompt('Lý do từ chối:'); if (!ok && !note) return; if (await tx(e.currentTarget, `/api/conversions/${c.id}/decide`, { decision: ok ? 'duyet' : 'tu_choi', note }, ok ? 'Đã duyệt, chờ thủ kho ký nhận' : 'Đã từ chối')) render(); };
     return card('Chuyển hàng kinh doanh sang nguyên vật liệu', 'Kế thừa nguồn gốc, số lượng, giá trị; người lập khác người duyệt; thủ kho ký nhận', goods.length && (canDo('stock') || canDo('create') || canDo('account')) ? f : null,
