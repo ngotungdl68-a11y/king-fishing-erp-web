@@ -19,7 +19,9 @@ function brandNewForm({ kind, owner_customer_id, onCreated, onCancel } = {}) {
     // Gợi ý theo hàng hóa sản xuất của công ty: nhóm sản phẩm + tên thành phẩm trong danh mục (không dùng gợi ý tự nhớ của trình duyệt)
     const GROUP = { theo: 'Thẻo buộc sẵn', truc: 'Trục buộc sẵn', phao: 'Phao câu' };
     const prodList = 'br-prod-' + Math.random().toString(36).slice(2), userList = 'br-user-' + Math.random().toString(36).slice(2);
-    const prodOpts = [...new Set([...Object.values(GROUP), ...meta.skus.filter(k => k.product_group in GROUP && (!k.kind || k.kind === 'thanh_pham')).map(k => `${GROUP[k.product_group]} — ${k.name}`), 'Hàng gia công OEM'])];
+    // Chỉ gợi ý nhóm sản phẩm (lấy theo các nhóm đang có thành phẩm): Phao câu, Thẻo buộc sẵn, Trục buộc sẵn…
+    const prodOpts = [...new Set(meta.skus.filter(k => k.product_group && (!k.kind || k.kind === 'thanh_pham')).map(k => GROUP[k.product_group] || k.product_group))];
+    if (!prodOpts.length) prodOpts.push(...Object.values(GROUP));
     const name = h('input', { autocomplete: 'off', name: 'name', required: true, maxlength: 60, placeholder: 'VD: Câu Đài Việt' });
     const short = h('input', { autocomplete: 'off', name: 'short_name', maxlength: 20, placeholder: 'VD: CĐV' });
     const kindSel = select('kind', Object.entries(BR_KIND), kind || 'noi_bo');
@@ -54,7 +56,7 @@ function brandNewForm({ kind, owner_customer_id, onCreated, onCancel } = {}) {
     put(box, h('div', { class: 'bm-head' }, h('b', {}, '+ Thêm thương hiệu mới'), h('span', { class: 'muted small' }, 'Ghi vào Danh mục thương hiệu tập trung, chờ người khác duyệt. Không gõ tên thương hiệu tự do ở các phiếu khác.'),
         onCancel ? btn('Đóng', onCancel) : null),
       h('div', { class: 'form-grid' }, fieldH('Tên thương hiệu *', name, 'Đúng như in trên tem, hộp'), fieldH('Tên viết tắt', short, ''), field('Phân loại', kindSel), ownerBox,
-        fieldH('Dùng cho sản phẩm *', product, 'Gõ hoặc chọn trong gợi ý: nhóm sản phẩm / thành phẩm sẽ in thương hiệu'),
+        fieldH('Dùng cho sản phẩm *', product, 'Chọn nhóm sản phẩm sẽ in thương hiệu: Phao câu, Thẻo buộc sẵn, Trục buộc sẵn'),
         fieldH('Người đề nghị', requester, 'Tự điền tên bạn; đổi nếu đề nghị thay người khác'),
         h('label', { style: 'grid-column:1/-1' }, 'Ghi chú thêm', note), simBox, ...lists),
       h('div', { style: 'margin-top:8px' }, sub));
