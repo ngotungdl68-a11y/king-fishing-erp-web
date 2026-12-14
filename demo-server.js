@@ -4794,7 +4794,7 @@ CREATE TABLE IF NOT EXISTS schedule_changes (
   var require_entry = __commonJS({
     "demo/entry.js"() {
       var { makeRes } = require_shims();
-      var STORE = "kf_demo_sqlite_v6";
+      var STORE = "kf_demo_sqlite_v7";
       var TOKEN = "kf_demo_token";
       var PASSWORD = "demo";
       var toB64 = (u8) => {
