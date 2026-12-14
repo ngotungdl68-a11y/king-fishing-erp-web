@@ -303,3 +303,23 @@ label.fh .fhint { color: var(--muted, #6b7280); font-size: 12.5px; line-height: 
 dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 8px 0; }
 dl.kv dt { color: var(--muted, #6b7280); } dl.kv dd { margin: 0; }
 .overlay .g-sec { overflow-x: auto; }
+
+/* Form nhập liệu: tên ô đậm, có màu; ô nhập viền rõ; các ô trong cùng hàng thẳng hàng dù tên ô dài 1 hay 2 dòng.
+   Chữ giải thích nhỏ bên dưới (fhint) giữ nguyên kiểu cũ. */
+.form-grid > label { font-size: 13px; font-weight: 600; color: #1E3A5F; }
+.form-grid > label input, .form-grid > label select, .form-grid > label textarea { font-weight: 400; font-size: 14px; border: 1.5px solid #9AA8BA; color: var(--text); }
+.form-grid > label input:focus, .form-grid > label select:focus, .form-grid > label textarea:focus { border-color: #2563EB; outline: 2px solid rgba(37,99,235,.18); outline-offset: 0; }
+.form-grid > label input::placeholder { color: #9CA3AF; font-weight: 400; }
+.form-grid > label .fhint, .form-grid > label small { font-weight: 400; }
+@supports (grid-template-rows: subgrid) {
+  .form-grid { grid-auto-rows: auto; align-items: start; }
+  .form-grid > label { display: grid; grid-row: span 3; grid-template-rows: subgrid; grid-template-columns: minmax(0, 1fr); row-gap: 4px; align-content: start; min-width: 0; }
+  .form-grid > label > input, .form-grid > label > select, .form-grid > label > textarea { width: 100%; min-width: 0; box-sizing: border-box; }
+  .form-grid > label > :first-child:not(input):not(select):not(textarea) { align-self: end; }
+  .form-grid > *:not(label) { grid-row: span 3; align-self: end; }
+  .form-grid > label { align-items: end; }
+  .form-grid > label > input, .form-grid > label > select, .form-grid > label > textarea { align-self: start; }
+  .form-grid > label > .fhint, .form-grid > label > small { align-self: start; }
+}
+.brand-field .brand-extra { display: flex; flex-direction: column; gap: 2px; font-weight: 400; }
+.brand-field .brand-extra .fhint { color: var(--muted, #6b7280); font-size: 12.5px; }

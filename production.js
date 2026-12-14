@@ -208,8 +208,9 @@ function brandPicker(m, opts = {}) {
   });
   sel.addEventListener('brands-changed', () => fill());
   fill(init);
-  const box = h('div', { class: 'brand-field' }, h('label', {}, 'Thương hiệu *', sel), hint, add,
-    h('a', { href: '#/dt-thuong-hieu', target: '_blank', rel: 'noopener', class: 'small' }, 'Danh mục thương hiệu (sửa, duyệt) ↗'));
+  // Cùng cấu trúc với các ô khác (tên ô → ô chọn → chữ giải thích) để thẳng hàng trong form
+  const box = h('label', { class: 'brand-field' }, 'Thương hiệu *', sel, h('div', { class: 'brand-extra' }, hint, add,
+    h('a', { href: '#/dt-thuong-hieu', target: '_blank', rel: 'noopener', class: 'small' }, 'Danh mục thương hiệu (sửa, duyệt) ↗')));
   return { box, boxes: [box, mgr], sel, add: add || h('span'), refresh: () => fill(), set: (id) => fill(id),
     setFromSku: (skuId) => { const k = m.skus.find(x => String(x.id) === String(skuId)); if (k && k.brand_id && m.brands.some(b => b.id === k.brand_id)) { fill(k.brand_id); sel.value = k.brand_id; } } };
 }
