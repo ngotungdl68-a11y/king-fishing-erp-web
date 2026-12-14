@@ -12,7 +12,8 @@ const FIELD_LABELS = {
 const ENUMS = {
   function: [['vat_tu', 'Kho vật tư sản xuất'], ['thanh_pham', 'Kho thành phẩm'], ['ban_thanh_pham', 'Khu bán thành phẩm'], ['kinh_doanh', 'Kho hàng kinh doanh'], ['oem', 'Kho hàng OEM của khách']],
   product_group: [['theo', 'Thẻo'], ['truc', 'Trục'], ['phao', 'Phao']],
-  category: [['chinh', 'NVL chính (lưỡi, cước…)'], ['phu', 'Vật tư phụ tiêu hao (keo, dây dù…)'], ['bao_bi', 'Bao bì (hộp, tem, mã vạch…)']],
+  category: [['chinh', 'NVL chính (lưỡi, cước…)'], ['phu', 'Vật tư phụ tiêu hao (keo, dây dù…)'], ['bao_bi', 'Bao bì (hộp, tem, mã vạch…)'], ['ban_thanh_pham', 'Bán thành phẩm']],
+  kind: [['khach_hang', 'Khách hàng'], ['ncc', 'Nhà cung cấp'], ['ca_hai', 'Cả hai']],
   consume_method: [['dinh_muc', 'Theo định mức từng bộ'], ['chu_ky', 'Theo chu kỳ sử dụng'], ['dong_goi', 'Theo số hộp khi đóng gói']]
 };
 const REF_SOURCE = { department_id: 'departments', workshop_id: 'workshops', warehouse_id: 'warehouses', brand_id: 'brands', manager_id: 'people', leader_id: 'people', keeper_id: 'people', parent_id: 'teams', team_id: 'teams' };

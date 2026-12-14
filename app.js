@@ -96,15 +96,40 @@ const MENU = [
     ['Yêu cầu nhập thành phẩm', 'nhap-tp', 'Bàn giao sản phẩm đạt chất lượng về kho'],
     ['Tiến độ sản xuất', 'tien-do', 'Theo dõi tiến độ từng nhóm, từng lệnh'],
     ['Thống kê sản xuất', 'thong-ke', 'Tổng hợp kết quả ngày, tuần, tháng']] },
-  { label: '03. Sản phẩm & Nguyên vật liệu', desc: 'SKU, định mức BOM, vật liệu', icon: I.clip, route: 'san-pham' },
+  // V2.8: nhóm 03 tách riêng từng danh mục (liên kết nhưng không trộn trên giao diện nhập liệu)
+  { label: '03. Danh mục sản xuất', desc: 'Vật tư, bán thành phẩm, thành phẩm, định mức', icon: I.clip, subs: [
+    ['Danh mục nguyên vật liệu', 'dm-nvl', 'Vật tư chính, phụ, bao bì; chuyển đổi hàng hóa'],
+    ['Danh mục bán thành phẩm', 'dm-btp', 'Hàng làm dở có mã riêng'],
+    ['Danh mục thành phẩm', 'dm-tp', 'Thành phẩm sản xuất và hàng kinh doanh'],
+    ['Định mức sản phẩm (BOM)', 'san-pham', 'Phiên bản định mức, hiệu lực, người duyệt'],
+    ['Quy cách đóng gói', 'dm-quy-cach', 'Hộp 10, 20 bộ và quy cách khác'],
+    ['Quy chuẩn sản phẩm', 'dm-quy-chuan', 'Tiêu chí kỹ thuật và kiểm tra'],
+    ['Phát triển sản phẩm mới', 'dm-spm', 'Từ ý tưởng, làm mẫu đến sản xuất']] },
   { label: '04. Kho & Vật tư sản xuất', desc: 'Nhập, xuất, tồn vật tư và hàng', icon: I.box, route: 'kho' },
   { label: '05. Chất lượng & Hao hụt', desc: 'Kiểm tra QC, hàng lỗi và hao hụt', icon: I.shield, route: 'qc' },
   { label: '06. Kỹ thuật & Máy móc', desc: 'Quy trình, SOP và bảo trì máy móc', icon: I.gear, route: 'may-moc' },
   { label: '07. Nhân sự & Đào tạo', desc: 'Nhân viên, kỹ năng và đào tạo', icon: I.users, route: 'giao-viec' },
   { label: '08. Sản lượng & Tiền công', desc: 'Sản lượng nghiệm thu và tiền công', icon: I.bar, route: 'san-luong' },
-  { label: '09. Thương hiệu & OEM', desc: 'Thương hiệu và hợp đồng OEM', icon: I.tag, route: 'oem' },
+  { label: '09. Đối tác & Gia công', desc: 'Nhà cung cấp, khách hàng, mua bán, OEM', icon: I.tag, subs: [
+    ['Nhà cung cấp', 'dt-ncc', 'Danh mục và công nợ phải trả'],
+    ['Khách hàng', 'dt-kh', 'Danh mục và công nợ phải thu'],
+    ['Đề nghị mua hàng', 'dt-de-nghi-mua', 'Bộ phận đề nghị, người có thẩm quyền duyệt'],
+    ['Đơn mua hàng', 'dt-don-mua', 'Đặt hàng, hàng về, nhập kho'],
+    ['Giao hàng', 'dt-giao-hang', 'Xuất bán, nghiệm thu với khách'],
+    ['Công nợ đối tác', 'dt-cong-no', 'Phải thu, phải trả theo chứng từ'],
+    ['Thương hiệu & OEM', 'oem', 'Văn bằng, hợp đồng OEM, mẫu, báo giá']] },
   { label: '10. Giá thành & Giá bán', desc: 'Tính giá thành và xây dựng giá bán', icon: I.calc, route: 'gia-thanh' },
-  { label: '11. Kế toán & Báo cáo', desc: 'Kỳ kế toán, chứng từ và báo cáo', icon: I.file, route: 'ky-ke-toan' },
+  { label: '11. Kế toán & Báo cáo', desc: 'Đối chiếu, chi phí, công nợ, MISA', icon: I.file, subs: [
+    ['Đối chiếu lệnh sản xuất', 'kt-lenh', 'Hồ sơ đầy đủ của từng lệnh'],
+    ['Đối chiếu nhập xuất tồn', 'kt-nxt', 'Vật tư và thành phẩm theo kỳ'],
+    ['Tập hợp chi phí sản xuất', 'kt-chi-phi', 'Định mức, thực tế, chênh lệch'],
+    ['Chi phí sản xuất dở dang', 'kt-do-dang', 'Dở dang và thành phẩm hoàn thành'],
+    ['Phân bổ chi phí', 'kt-phan-bo', 'Điện nước, khấu hao, chi phí chung'],
+    ['Công nợ phải thu', 'kt-phai-thu', 'Theo khách hàng và chứng từ'],
+    ['Công nợ phải trả', 'kt-phai-tra', 'Theo nhà cung cấp và chứng từ'],
+    ['Đối chiếu MISA', 'kt-doi-chieu-misa', 'Khớp hoặc chênh lệch từng chứng từ'],
+    ['Xuất dữ liệu kế toán', 'kt-xuat-misa', 'Excel theo mẫu MISA, ánh xạ mã'],
+    ['Khóa kỳ dữ liệu', 'ky-ke-toan', 'Kiểm tra và khóa kỳ']] },
   { label: '12. Hệ thống & Cài đặt', desc: 'Danh mục, tài khoản, phân quyền', icon: I.lock, subs: [
     ['Danh mục nền', 'danh-muc', 'Nhóm, kho, vật tư, khách hàng'],
     ['Tài khoản & phân quyền', 'tai-khoan', 'Người dùng, vai trò và phạm vi'],
@@ -112,7 +137,7 @@ const MENU = [
     ['Nhật ký kiểm soát', 'nhat-ky', 'Lịch sử thao tác, không sửa được']] }
 ];
 const TITLES = { 'kho': 'Kho & Vật tư sản xuất', 'danh-muc': 'Danh mục nền', 'tai-khoan': 'Tài khoản & phân quyền', 'doi-mat-khau': 'Đổi mật khẩu', 'canh-bao': 'Cảnh báo & nhắc việc', 'phe-duyet': 'Phê duyệt chờ xử lý', 'uy-quyen': 'Ủy quyền phê duyệt', 'nhat-ky': 'Nhật ký kiểm soát',
-  'ban-thanh-pham': 'Quản lý bán thành phẩm', 'giao-viec': 'Nhân sự & Đào tạo', 'san-luong': 'Sản lượng & Tiền công', 'ky-ke-toan': 'Kế toán & Báo cáo', 'san-pham': 'Sản phẩm & Nguyên vật liệu', 'bao-loi': 'Báo lỗi QC' };
+  'ban-thanh-pham': 'Quản lý bán thành phẩm', 'giao-viec': 'Nhân sự & Đào tạo', 'san-luong': 'Sản lượng & Tiền công', 'ky-ke-toan': 'Khóa kỳ dữ liệu', 'san-pham': 'Định mức sản phẩm (BOM)', 'gia-thanh': 'Giá thành theo lệnh sản xuất', 'bao-loi': 'Báo lỗi QC' };
 
 // Thanh thao tác dưới cùng trên điện thoại, theo vai trò (V2.1 mục 10, V2.2 mục 7)
 const BOTTOM = {
@@ -122,7 +147,9 @@ const BOTTOM = {
   giam_doc: [['Cảnh báo', 'canh-bao', I.bell], ['Phê duyệt', 'phe-duyet', I.ok], ['Báo cáo', 'thong-ke', I.file], ['Lệnh SX', 'lenh-sx', I.clip]],
   kho: [['Cấp vật tư', 'cap-vat-tu', I.box], ['Nhập TP', 'nhap-tp', I.sign], ['Tồn kho', 'kho', I.bar], ['Cảnh báo', 'canh-bao', I.bell]],
   quan_tri: [['Tài khoản', 'tai-khoan', I.users], ['Danh mục', 'danh-muc', I.file], ['Cảnh báo', 'canh-bao', I.bell], ['Ủy quyền', 'uy-quyen', I.lock]],
-  ke_toan: [['Kỳ kế toán', 'ky-ke-toan', I.calc], ['Chứng từ', 'phe-duyet', I.file], ['Cảnh báo', 'canh-bao', I.bell], ['Nhật ký', 'nhat-ky', I.lock]],
+  ke_toan: [['Đối chiếu lệnh', 'kt-lenh', I.clip], ['Chi phí', 'kt-chi-phi', I.calc], ['Công nợ', 'kt-phai-thu', I.file], ['Xuất MISA', 'kt-xuat-misa', I.sign], ['Khóa kỳ', 'ky-ke-toan', I.lock]],
+  mua_hang: [['Đề nghị mua', 'dt-de-nghi-mua', I.file], ['Đơn mua', 'dt-don-mua', I.box], ['Nhà cung cấp', 'dt-ncc', I.users], ['Công nợ', 'dt-cong-no', I.calc]],
+  kinh_doanh: [['Giao hàng', 'dt-giao-hang', I.box], ['Khách hàng', 'dt-kh', I.users], ['Công nợ', 'dt-cong-no', I.calc], ['Tồn TP', 'kho', I.bar]],
   _: [['Cảnh báo', 'canh-bao', I.bell], ['Phê duyệt', 'phe-duyet', I.ok], ['Lệnh SX', 'lenh-sx', I.clip], ['Tiến độ', 'tien-do', I.bar]]
 };
 
@@ -366,7 +393,12 @@ function pageSoon(root, title) {
   root.replaceChildren(h('section', { class: 'card' }, h('p', { class: 'empty' }, `Phân hệ “${title}” sẽ triển khai sau khi bộ khung giao diện, phân quyền và logic kiểm soát dùng chung đạt kiểm thử (Quy chuẩn V2.1, mục 13).`)));
 }
 
-const PAGES = { 'ke-hoach': pagePlans, 'lenh-sx': pageOrders, 'lich-sx': pageSchedule, 'cap-vat-tu': pageMatRequests, 'phan-cong': pageAssign, 'bao-cao-sl': pageReports2, 'bao-loi': pageReports2, 'nhap-tp': pageFgReceipts, 'ban-thanh-pham': pageWip, 'tien-do': pageProgress, 'thong-ke': pageStats, 'san-pham': pageProducts, 'phe-duyet': pageApprovalsAll, 'kho': pageStock, 'danh-muc': pageCatalog, 'tai-khoan': pageUsers, 'doi-mat-khau': pagePassword, 'canh-bao': pageAlerts, 'uy-quyen': pageDelegations, 'nhat-ky': pageAudit, 'giao-viec': pageTasks, 'san-luong': pageLabor, 'ky-ke-toan': pagePeriods, 'dieu-hanh': pageDashboard };
+const PAGES = { 'ke-hoach': pagePlans, 'lenh-sx': pageOrders, 'lich-sx': pageSchedule, 'cap-vat-tu': pageMatRequests, 'phan-cong': pageAssign, 'bao-cao-sl': pageReports2, 'bao-loi': pageReports2, 'nhap-tp': pageFgReceipts, 'ban-thanh-pham': pageWip, 'tien-do': pageProgress, 'thong-ke': pageStats, 'san-pham': pageProducts, 'phe-duyet': pageApprovalsAll, 'kho': pageStock, 'danh-muc': pageCatalog, 'tai-khoan': pageUsers, 'doi-mat-khau': pagePassword, 'canh-bao': pageAlerts, 'uy-quyen': pageDelegations, 'nhat-ky': pageAudit, 'giao-viec': pageTasks, 'san-luong': pageLabor, 'ky-ke-toan': pageLockPeriods, 'dieu-hanh': pageDashboard,
+  // V2.8
+  'dm-nvl': pageNvl, 'dm-btp': pageBtp, 'dm-tp': pageFinished, 'dm-quy-cach': pagePackSpecsAll, 'dm-quy-chuan': pageStandards, 'dm-spm': pageNpd,
+  'dt-ncc': pageSuppliers, 'dt-kh': pageCustomers, 'dt-de-nghi-mua': pagePurchaseRequests, 'dt-don-mua': pagePurchaseOrders, 'dt-giao-hang': pageDeliveries, 'dt-cong-no': pageDebtsAll,
+  'gia-thanh': pageCosts, 'kt-lenh': pageOrderCheck, 'kt-nxt': pageStockLedger, 'kt-chi-phi': pageCosts, 'kt-do-dang': pageWipCost, 'kt-phan-bo': pagePools,
+  'kt-phai-thu': pageReceivable, 'kt-phai-tra': pagePayable, 'kt-doi-chieu-misa': pageMisaRecon, 'kt-xuat-misa': pageMisaExport };
 
 async function render() {
   if (state.me && state.me.mustChangePassword && route() !== 'doi-mat-khau') { location.hash = '#/doi-mat-khau'; return; }
