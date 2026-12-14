@@ -15,13 +15,20 @@ const readFile = (file) => new Promise((ok, no) => { const r = new FileReader();
 function brandNewForm({ kind, owner_customer_id, onCreated, onCancel } = {}) {
   const box = h('div', { class: 'brand-new' });
   (async () => {
-    const partners = await api('/api/partners?kind=khach_hang').catch(() => []);
-    const name = h('input', { name: 'name', required: true, maxlength: 60, placeholder: 'VD: Câu Đài Việt' });
-    const short = h('input', { name: 'short_name', maxlength: 20, placeholder: 'VD: CĐV' });
+    const [partners, meta, people] = await Promise.all([api('/api/partners?kind=khach_hang').catch(() => []), api('/api/production/meta').catch(() => ({ skus: [] })), api('/api/people').catch(() => [])]);
+    // Gợi ý theo hàng hóa sản xuất của công ty: nhóm sản phẩm + tên thành phẩm trong danh mục (không dùng gợi ý tự nhớ của trình duyệt)
+    const GROUP = { theo: 'Thẻo buộc sẵn', truc: 'Trục buộc sẵn', phao: 'Phao câu' };
+    const prodList = 'br-prod-' + Math.random().toString(36).slice(2), userList = 'br-user-' + Math.random().toString(36).slice(2);
+    const prodOpts = [...new Set([...Object.values(GROUP), ...meta.skus.filter(k => k.product_group in GROUP && (!k.kind || k.kind === 'thanh_pham')).map(k => `${GROUP[k.product_group]} — ${k.name}`), 'Hàng gia công OEM'])];
+    const name = h('input', { autocomplete: 'off', name: 'name', required: true, maxlength: 60, placeholder: 'VD: Câu Đài Việt' });
+    const short = h('input', { autocomplete: 'off', name: 'short_name', maxlength: 20, placeholder: 'VD: CĐV' });
     const kindSel = select('kind', Object.entries(BR_KIND), kind || 'noi_bo');
     const owner = select('owner_customer_id', [['', '— Chọn khách / đối tác —']].concat(partners.map(c => [c.id, `${c.name}${c.is_oem ? ' (OEM)' : ''}`])), owner_customer_id || null);
     const ownerBox = field('Chủ sở hữu thương hiệu (khách / đối tác) *', owner);
-    const note = h('input', { name: 'note', placeholder: 'Dùng cho sản phẩm nào, ai đề nghị' });
+    const product = h('input', { name: 'product', list: prodList, autocomplete: 'off', placeholder: 'VD: Phao câu, Thẻo buộc sẵn, Trục buộc sẵn…' });
+    const requester = h('input', { name: 'requester', list: userList, autocomplete: 'off', value: (state.me.user && state.me.user.full_name) || '', placeholder: 'VD: Lê Thị Mai — Quản lý nhóm phao' });
+    const note = h('input', { name: 'note', autocomplete: 'off', placeholder: 'VD: Dòng phao nano mới cho đại lý miền Tây, in thương hiệu trên tem và hộp 10 cái' });
+    const lists = [h('datalist', { id: prodList }, ...prodOpts.map(v => h('option', { value: v }))), h('datalist', { id: userList }, ...people.map(u => h('option', { value: u.full_name })))];
     const simBox = h('div', { class: 'sim-warn', hidden: true });
     const confirm = h('input', { type: 'checkbox' });
     const sync = () => { const oem = kindSel.value === 'oem'; ownerBox.hidden = !oem; owner.required = oem; };
@@ -38,13 +45,18 @@ function brandNewForm({ kind, owner_customer_id, onCreated, onCancel } = {}) {
     sub.addEventListener('click', async () => {
       if (!name.value.trim()) return toast('Nhập tên thương hiệu.', true);
       if (kindSel.value === 'oem' && !owner.value) return toast('Chọn chủ sở hữu thương hiệu.', true);
-      const body = { name: name.value, short_name: short.value, kind: kindSel.value, owner_customer_id: owner.value || null, note: note.value, confirm_similar: confirm.checked };
+      if (!product.value.trim()) return toast('Nhập "Dùng cho sản phẩm".', true);
+      const fullNote = [`Sản phẩm: ${product.value.trim()}`, requester.value.trim() && `Người đề nghị: ${requester.value.trim()}`, note.value.trim()].filter(Boolean).join(' · ');
+      const body = { name: name.value, short_name: short.value, kind: kindSel.value, owner_customer_id: owner.value || null, note: fullNote, confirm_similar: confirm.checked };
       const r = await tx(sub, '/api/brands', body, r => `Đã gửi đề nghị thương hiệu ${r.name} (${r.uid}) — chờ duyệt. Được lưu nháp, chưa phát hành lệnh chính thức.`);
       if (r && onCreated) onCreated(r);
     });
     put(box, h('div', { class: 'bm-head' }, h('b', {}, '+ Thêm thương hiệu mới'), h('span', { class: 'muted small' }, 'Ghi vào Danh mục thương hiệu tập trung, chờ người khác duyệt. Không gõ tên thương hiệu tự do ở các phiếu khác.'),
         onCancel ? btn('Đóng', onCancel) : null),
-      h('div', { class: 'form-grid' }, fieldH('Tên thương hiệu *', name, 'Đúng như in trên tem, hộp'), fieldH('Tên viết tắt', short, ''), field('Phân loại', kindSel), ownerBox, h('label', { style: 'grid-column:1/-1' }, 'Ghi chú', note), simBox),
+      h('div', { class: 'form-grid' }, fieldH('Tên thương hiệu *', name, 'Đúng như in trên tem, hộp'), fieldH('Tên viết tắt', short, ''), field('Phân loại', kindSel), ownerBox,
+        fieldH('Dùng cho sản phẩm *', product, 'Gõ hoặc chọn trong gợi ý: nhóm sản phẩm / thành phẩm sẽ in thương hiệu'),
+        fieldH('Người đề nghị', requester, 'Tự điền tên bạn; đổi nếu đề nghị thay người khác'),
+        h('label', { style: 'grid-column:1/-1' }, 'Ghi chú thêm', note), simBox, ...lists),
       h('div', { style: 'margin-top:8px' }, sub));
   })().catch(e => toast(e.message, true));
   return box;
