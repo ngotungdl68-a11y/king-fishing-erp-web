@@ -94,11 +94,12 @@ async function cyclesCards() {
     return f;
   })() : null;
   const close = (c) => () => openPanel('Kết thúc chu kỳ · ' + c.code, async (body, done) => {
-    const pv = await api(`/api/production/consumable-cycles/${c.id}/preview`);
+    const [pv, people2] = await Promise.all([api(`/api/production/consumable-cycles/${c.id}/preview`), api('/api/production/workers').catch(() => [])]);
     const g = h('form', { class: 'form-grid' }, field('Ngày kết thúc', h('input', { name: 'end_date', type: 'date', value: today() })),
       field(`Còn lại (${c.unit})`, h('input', { name: 'remaining_qty', type: 'number', min: 0, step: 'any', value: 0 })), field(`Trả lại kho (${c.unit})`, h('input', { name: 'returned_qty', type: 'number', min: 0, step: 'any', value: 0 })),
       field('Sản lượng trong chu kỳ', h('input', { name: 'output_qty', type: 'number', min: 0, placeholder: `Tự tính: ${nf(pv.output_qty)}` })),
       field('Số còn lại', select('carry_over', [['true', 'Chuyển sang chu kỳ mới'], ['false', 'Không chuyển (đã trả hết)']])),
+      field('Bàn giao số còn lại cho', select('handover_to', [['', 'Tôi tiếp tục dùng']].concat(people2.filter(u => u.id !== c.receiver_id).map(u => [u.id, u.full_name])))),
       field('Lý do bất thường (nếu có)', h('input', { name: 'abnormal_reason' })), h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Kết thúc chu kỳ')));
     g.addEventListener('submit', async (e) => { e.preventDefault(); const b = Object.fromEntries(new FormData(g)); b.carry_over = b.carry_over === 'true';
       if (await tx(g.querySelector('button[type=submit]'), `/api/production/consumable-cycles/${c.id}/close`, b, r => `Tiêu hao ${nf(r.consumed)} ${c.unit} cho ${nf(r.output)} sp${r.rate_per_unit != null ? ` (${nf(r.rate_per_unit)}/sp)` : ''}${r.next_cycle ? ' · chu kỳ mới ' + r.next_cycle : ''}`)) { done(); render(); } });
@@ -108,11 +109,13 @@ async function cyclesCards() {
     h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Vật tư phụ theo chu kỳ sử dụng'), h('span', { class: 'muted small' }, 'Keo, dây dù… cấp theo chu kỳ (nhiều ngày, nhiều lệnh); không bắt nhập theo từng bộ')),
       issue,
       d.summary.length ? h('div', { class: 'kpis' }, d.summary.map(s => h('div', { class: 'kpi' + (s.abnormal ? ' warn' : '') }, h('span', { class: 'muted small' }, `${s.code} · ${s.cycles} chu kỳ`), h('b', {}, s.rate_per_unit == null ? '—' : `${nf(s.rate_per_unit)} ${s.unit}/sp`),
-        h('small', {}, s.cost_per_unit != null ? `≈ ${nf(s.cost_per_unit)} đ/sp` : `${nf(s.consumed)} ${s.unit} / ${nf(s.output)} sp`)))) : null),
+        h('small', {}, `${s.norm_label}${s.cost_per_unit != null ? ` · ≈ ${nf(s.cost_per_unit)} đ/sp` : ''}`)))) : null),
     section('Các chu kỳ', ['Chu kỳ', 'Vật tư / lô', 'Người cấp → nhận', 'Từ – đến', 'Nhận', 'Còn / trả', 'Sản lượng', 'Tiêu hao / sp', 'Trạng thái', ''], d.rows.map(c => [c.code, `${c.material_code}${c.lot_no ? ' · ' + c.lot_no : ''}`, `${c.giver_name} → ${c.receiver_name}`,
       `${dmy(c.start_date)} – ${c.end_date ? dmy(c.end_date) : '…'}`, `${nf(c.issued_qty)}${c.carry_in ? ' + ' + nf(c.carry_in) + ' chuyển' : ''} ${c.unit}`, c.status === 'da_ket_thuc' ? `${nf(c.remaining_qty)} / ${nf(c.returned_qty)}` : '—',
       c.output_qty == null ? '—' : nf(c.output_qty), c.rate_per_unit == null ? '—' : h('span', { class: c.abnormal ? 'risk qua_han' : '', title: c.abnormal_reason || '' }, `${nf(r3(c.rate_per_unit))}${c.avg_rate ? ' (bq ' + nf(c.avg_rate) + ')' : ''}`),
-      c.status_label, c.can_close ? h('button', { class: 'btn', type: 'button', onclick: close(c) }, 'Kết thúc') : '']))
+      c.need_confirm ? 'Chờ người nhận xác nhận bàn giao' : c.status_label,
+      c.can_confirm ? h('button', { class: 'btn primary', type: 'button', onclick: async (e) => { if (await tx(e.currentTarget, `/api/production/consumable-cycles/${c.id}/confirm`, {}, 'Đã xác nhận nhận bàn giao')) render(); } }, 'Xác nhận nhận')
+        : c.can_close ? h('button', { class: 'btn', type: 'button', onclick: close(c) }, 'Kết thúc') : '']))
   ];
 }
 
@@ -144,7 +147,7 @@ async function pageLabor(root) {
     const actSel = select('activity', [['cong_doan', 'Công đoạn'], ['dong_hop', 'Đóng hộp']]), stg = h('select', { name: 'stage_id' }), pg = select('product_group', [['theo', 'Thẻo'], ['truc', 'Trục'], ['phao', 'Phao']]);
     const fill = () => stg.replaceChildren(...m.stages.filter(s => s.product_group === pg.value).map(s => h('option', { value: s.id }, `${s.seq}. ${s.name}`)));
     pg.addEventListener('change', fill); fill();
-    const f = h('form', { class: 'form-grid' }, field('Nhóm sản phẩm', pg), field('Loại', actSel), field('Công đoạn', stg), field('Đơn giá (đ/bộ)', h('input', { name: 'price', type: 'number', min: 0, required: true })), field('Ghi chú', h('input', { name: 'note' })),
+    const f = h('form', { class: 'form-grid' }, field('Nhóm sản phẩm', pg), field('Loại', actSel), field('Công đoạn', stg), field('Đơn giá (đ/bộ)', h('input', { name: 'price', type: 'number', min: 0, required: true })), field('Hiệu lực từ', h('input', { name: 'valid_from', type: 'date', value: today() })), field('Ghi chú', h('input', { name: 'note' })),
       h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Đề xuất đơn giá')));
     f.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(f.querySelector('button[type=submit]'), '/api/production/labor-rates', Object.fromEntries(new FormData(f)), 'Đã đề xuất, chờ người khác duyệt')) render(); });
     return f;
@@ -153,18 +156,18 @@ async function pageLabor(root) {
   const ST = { cho_duyet: ['Chờ nghiệm thu', 'p1'], da_duyet: ['Đã duyệt', 'ok'], tu_choi: ['Chưa duyệt', 'p0'] };
   put(root,
     h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, state.me.actions.includes('accept') ? 'Tiền công theo sản lượng nghiệm thu' : 'Tiền công của tôi'),
-      h('span', { class: 'muted small' }, 'Chỉ tính bộ đạt QC đã nghiệm thu, đúng đơn giá đã duyệt. Mỗi chứng từ tính một lần (chuyển ca, chuyển giao, đóng hộp không tính trùng).')),
+      h('span', { class: 'muted small' }, 'Thẻo: 900đ/bộ hoàn thiện đạt QC (đã gồm buộc, đóng hộp, dán tem), không chờ đủ hộp. Mỗi bộ chỉ ghi công một lần; đóng hộp không tính công lần nữa.')),
       h('div', { class: 'kpis' }, (d.by_user.length ? d.by_user : [{ user_name: state.me.user.full_name, qty: 0, pay: 0, pay_approved: 0, pending: 0 }]).map(u => h('div', { class: 'kpi' }, h('span', { class: 'muted small' }, u.user_name),
         h('b', {}, nf(u.pay) + ' đ'), h('small', {}, `đã duyệt ${nf(u.pay_approved)} đ${u.pending ? ' · ' + u.pending + ' dòng chờ' : ''}`))))),
     h('section', { class: 'card filters' }, field('Trạng thái', select('st', [['', 'Tất cả'], ['cho_duyet', 'Chờ nghiệm thu'], ['da_duyet', 'Đã duyệt'], ['tu_choi', 'Chưa duyệt']], lbf.status, { onchange: set('status') })),
       field('Từ ngày', h('input', { type: 'date', value: lbf.from, onchange: set('from') })), field('Đến ngày', h('input', { type: 'date', value: lbf.to, onchange: set('to') }))),
-    section('Chi tiết tiền công', ['Ngày', 'Nhân viên', 'Lệnh', 'Việc', 'Chứng từ', 'Số lượng', 'Đơn giá', 'Thành tiền', 'Trạng thái', ''], d.rows.map(e => [dmy(e.work_date), e.user_name, e.order_code, e.activity, e.source_code, `${nf(e.qty)} ${e.unit}`, nf(r3(e.rate)), nf(e.pay),
+    section('Chi tiết tiền công', ['Ngày', 'Kỳ', 'Nhân viên', 'Lệnh', 'Việc', 'Chứng từ', 'Số lượng', 'Đơn giá', 'Thành tiền', 'Trạng thái', ''], d.rows.map(e => [dmy(e.work_date), e.period.split('-').reverse().join('/'), e.user_name, e.order_code, e.activity, e.source_code, `${nf(e.qty)} ${e.unit}`, nf(r3(e.rate)), nf(e.pay),
       h('span', { class: 'pill ' + ST[e.status][1], title: e.note || '' }, ST[e.status][0]),
       e.can_decide ? h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: decide(e, true) }, 'Duyệt'), h('button', { class: 'btn', type: 'button', onclick: decide(e, false) }, 'Chưa duyệt')) : ''])),
     h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Bảng đơn giá tiền công'), h('span', { class: 'muted small' }, theo ? `Thẻo hiện tại: ${nf(theo)} đ/bộ → hộp 10 bộ = ${nf(theo * 10)} đ, hộp 20 bộ = ${nf(theo * 20)} đ` : 'Đơn giá theo sản phẩm và công đoạn')),
-      h('div', { class: 'scroll' }, h('table', { class: 'mini cards' }, h('thead', {}, h('tr', {}, ['Nhóm / SKU', 'Việc', 'Đơn giá', 'Quy ra / bộ', 'Ghi chú', 'Người đề xuất → duyệt', 'Trạng thái', ''].map(x => h('th', { scope: 'col' }, x)))),
+      h('div', { class: 'scroll' }, h('table', { class: 'mini cards' }, h('thead', {}, h('tr', {}, ['Nhóm / SKU', 'Việc', 'Đơn giá', 'Quy ra / bộ', 'Hiệu lực từ', 'Ghi chú', 'Người đề xuất → duyệt', 'Trạng thái', ''].map(x => h('th', { scope: 'col' }, x)))),
         h('tbody', {}, rates.map(r => h('tr', { class: r.status === 'ngung' ? 'muted' : '' }, h('td', {}, r.sku_code || ({ theo: 'Thẻo', truc: 'Trục', phao: 'Phao' }[r.product_group] || '')), h('td', {}, r.activity === 'dong_hop' ? 'Đóng hộp' : r.stage_name),
-          h('td', { class: 'num' }, `${nf(r.price)} ${r.basis_label}`), h('td', { class: 'num' }, nf(r.per_set)), h('td', { class: 'wrap' }, r.note || ''), h('td', {}, `${r.created_by_name}${r.approved_by_name ? ' → ' + r.approved_by_name : ''}`),
+          h('td', { class: 'num' }, `${nf(r.price)} ${r.basis_label}`), h('td', { class: 'num' }, nf(r.per_set)), h('td', {}, r.valid_from ? dmy(r.valid_from) : '—'), h('td', { class: 'wrap' }, r.note || ''), h('td', {}, `${r.created_by_name}${r.approved_by_name ? ' → ' + r.approved_by_name : ''}`),
           h('td', {}, { cho_duyet: 'Chờ duyệt', da_duyet: 'Đang áp dụng', ngung: 'Ngừng' }[r.status]), h('td', {}, r.can_approve ? h('button', { class: 'btn primary', type: 'button', onclick: approveRate(r) }, 'Duyệt') : '')))))),
       rateForm));
 }

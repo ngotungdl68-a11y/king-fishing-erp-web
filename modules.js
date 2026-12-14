@@ -6,7 +6,7 @@ const FIELD_LABELS = {
   code: 'Mã', name: 'Tên', unit: 'Đơn vị', group_name: 'Nhóm', min_stock: 'Tồn tối thiểu', unit_price: 'Đơn giá',
   department_id: 'Bộ phận', manager_id: 'Người phụ trách', warehouse_id: 'Kho', workshop_id: 'Xưởng', is_oem: 'Khách OEM', brand_id: 'Thương hiệu',
   leader_id: 'Người quản lý', scope_note: 'Phạm vi công việc', product_group: 'Quy trình kỹ thuật', parent_id: 'Thuộc nhóm (nếu là tổ)', team_id: 'Nhóm sản xuất', note: 'Ghi chú',
-  category: 'Nhóm vật tư', consume_method: 'Cách tính tiêu hao', function: 'Chức năng kho', location: 'Vị trí', owner: 'Chủ sở hữu', keeper_id: 'Người chịu trách nhiệm'
+  category: 'Nhóm vật tư', consume_method: 'Cách tính tiêu hao', use_unit: 'Đơn vị sử dụng', conv_factor: 'Hệ số quy đổi (1 ĐV nhập = ? ĐV dùng)', function: 'Chức năng kho', location: 'Vị trí', owner: 'Chủ sở hữu', keeper_id: 'Người chịu trách nhiệm'
 };
 // Lựa chọn cố định (máy chủ kiểm tra lại)
 const ENUMS = {

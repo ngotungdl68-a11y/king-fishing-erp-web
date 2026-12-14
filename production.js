@@ -636,7 +636,7 @@ async function pageReports2(root) {
   const f = h('form', { class: 'form-grid' }, field('Lệnh', oSel), field('Công đoạn', stageSel), field('Ngày', h('input', { name: 'work_date', type: 'date', value: new Date().toISOString().slice(0, 10) })),
     field('Ca', select('shift', [['Ca 1', 'Ca 1'], ['Ca 2', 'Ca 2'], ['Ca 3', 'Ca 3']])),
     field('Lô bán thành phẩm đầu vào', lotSel), field('Số đầu vào lấy từ lô', h('input', { name: 'qty_input', type: 'number', min: 0 })),
-    field('Số được giao', asg), field('Số bộ hoàn thành', h('input', { name: 'qty_done', type: 'number', min: 0, value: focusDefect ? 0 : '' })),
+    field('Số được giao', asg), field('Hoặc nhập: số hộp đủ', h('input', { name: 'boxes_done', type: 'number', min: 0, step: 1 })), field('+ số bộ lẻ', h('input', { name: 'loose_sets', type: 'number', min: 0 })), field('Số bộ hoàn thành', h('input', { name: 'qty_done', type: 'number', min: 0, value: focusDefect ? 0 : '' })),
     field('Số bộ chưa hoàn thiện (làm tiếp sau)', h('input', { name: 'qty_wip', type: 'number', min: 0 })), field(focusDefect ? 'Số lỗi phát hiện' : 'Lỗi không sửa được', h('input', { name: 'qty_defect', type: 'number', min: 0, required: focusDefect })),
     field('Lỗi sửa được (làm lại)', h('input', { name: 'qty_rework', type: 'number', min: 0 })),
     field(focusDefect ? 'Mô tả lỗi, nguyên nhân' : 'Ghi chú', h('input', { name: 'note', required: focusDefect })),
@@ -907,15 +907,16 @@ async function pageProducts(root) {
       field('Tính theo', select('basis', [['bo', '1 ' + k.unit], ['hop', '1 hộp (bao bì)']])),
       field('Lượng dùng', h('input', { name: 'qty_per_unit', type: 'number', step: 'any', min: 0, required: true })), field('Hao hụt (%)', h('input', { name: 'loss_pct', type: 'number', step: 'any', min: 0, max: 50, value: 0 }))));
     add();
-    const bf = h('form', {}, lines, h('div', { style: 'display:flex;gap:8px;padding:0 14px 14px' }, h('button', { class: 'btn', type: 'button', onclick: add }, '+ Dòng'), h('button', { class: 'btn primary', type: 'submit' }, 'Tạo phiên bản BOM mới')));
+    const eff = h('input', { type: 'date', 'aria-label': 'Ngày hiệu lực BOM' });
+    const bf = h('form', {}, lines, h('div', { style: 'display:flex;gap:8px;padding:0 14px 14px;align-items:center;flex-wrap:wrap' }, h('label', { class: 'small' }, 'Hiệu lực từ ', eff), h('button', { class: 'btn', type: 'button', onclick: add }, '+ Dòng'), h('button', { class: 'btn primary', type: 'submit' }, 'Tạo phiên bản BOM mới')));
     bf.addEventListener('submit', async (e) => {
       e.preventDefault();
       const items = [...lines.children].map(r => { const v = Object.fromEntries([...r.querySelectorAll('input,select')].map(x => [x.name, x.value])); return { material_id: v.material_id, qty_per_unit: Number(v.qty_per_unit), loss_rate: Number(v.loss_pct || 0) / 100, basis: v.basis }; });
-      if (await tx(bf.querySelector('button[type=submit]'), '/api/products/boms', { sku_id: k.id, items }, r => `Đã tạo BOM v${r.version} (chờ duyệt)`)) showBom(k);
+      if (await tx(bf.querySelector('button[type=submit]'), '/api/products/boms', { sku_id: k.id, items, effective_from: eff.value || null }, r => `Đã tạo BOM v${r.version} (chờ duyệt)`)) showBom(k);
     });
     const spec = await packSpecsCard(k).catch(() => null);
     put(bomBox, spec, h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, `BOM · ${k.code} ${k.name}`), h('span', { class: 'muted small' }, 'BOM đã duyệt không sửa; thay đổi = phiên bản mới. Lệnh đã phát hành giữ phiên bản cũ.')),
-      boms.map(b => h('div', { style: 'padding:0 14px 12px' }, h('div', { class: 'toolbar' }, h('strong', {}, `Phiên bản ${b.version} · ${b.status === 'da_duyet' ? 'Đã duyệt' : 'Nháp – chờ duyệt'}`),
+      boms.map(b => h('div', { style: 'padding:0 14px 12px' }, h('div', { class: 'toolbar' }, h('strong', {}, `Phiên bản ${b.version} · ${b.status === 'da_duyet' ? 'Đã duyệt' : 'Nháp – chờ duyệt'}${b.effective_from ? ' · hiệu lực từ ' + dmy(b.effective_from) : ''}`),
         h('span', { class: 'muted small' }, `Lập: ${b.created_by_name}${b.approved_by_name ? ' · Duyệt: ' + b.approved_by_name : ''}`),
         b.can_approve ? h('button', { class: 'btn primary', type: 'button', onclick: async (e) => { if (await tx(e.currentTarget, `/api/products/boms/${b.id}/approve`, {}, 'Đã duyệt BOM')) { PMETA = null; showBom(k); } } }, 'Duyệt BOM') : null),
         h('table', { class: 'mini' }, h('thead', {}, h('tr', {}, ['Vật tư', 'Nhóm', 'Lượng', 'Tính theo', 'Hao hụt', 'ĐVT', 'Công đoạn dùng'].map(x => h('th', { scope: 'col' }, x)))),
