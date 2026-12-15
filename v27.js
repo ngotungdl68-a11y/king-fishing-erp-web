@@ -47,11 +47,15 @@ const packingPanel = (orderId, after) => openPanel('Đóng hộp thành phẩm',
   const upd = () => {
     const b = Number(boxes.value || 0), p = Number(partial.value || 0), sets = b * size + p, packs = b + (p > 0 ? 1 : 0);
     for (const [x, inp] of pk) inp.placeholder = nf(r3(x.per_pack * packs));
-    info.textContent = `${nf(b)} hộp × ${size} + ${nf(p)} bộ lẻ = ${nf(sets)} bộ · đang chờ đóng ${nf(d.total)} bộ${sets > d.total ? ' — VƯỢT số đang chờ' : ''}`;
+    info.textContent = d.full_only
+      ? `${nf(b)} hộp × ${size} = ${nf(sets)} bộ · đang chờ đóng ${nf(d.total)} bộ · còn ${nf(Math.max(0, r3(d.total - sets)))} bộ lẻ giữ lại chờ ghép hộp sau${sets > d.total ? ' — VƯỢT số đang chờ' : ''}`
+      : `${nf(b)} hộp × ${size} + ${nf(p)} bộ lẻ = ${nf(sets)} bộ · đang chờ đóng ${nf(d.total)} bộ${sets > d.total ? ' — VƯỢT số đang chờ' : ''}`;
     info.style.color = sets > d.total ? 'var(--red)' : '';
   };
   boxes.addEventListener('input', upd); partial.addEventListener('input', upd); upd();
-  const g = h('form', { class: 'form-grid' }, field(`Số hộp đủ (${size} bộ/hộp)`, boxes), field('Bộ lẻ (hộp chưa đủ)', partial), field('Lý do hộp lẻ', reason), info,
+  const g = h('form', { class: 'form-grid' }, field(`Số hộp đủ (${size} bộ/hộp)`, boxes),
+    d.full_only ? fieldH('Bộ lẻ', h('input', { value: 'Không đóng hộp lẻ', disabled: true }), 'Thẻo chỉ đóng hộp đủ bộ. Bộ lẻ đạt QC ở lại mục Quản lý bán thành phẩm, đã tính tiền công, chờ ghép hộp.') : field('Bộ lẻ (hộp chưa đủ)', partial),
+    d.full_only ? null : field('Lý do hộp lẻ', reason), info,
     pk.length ? h('div', { style: 'grid-column:1/-1' }, h('div', { class: 'muted small' }, 'Bao bì thực dùng (bỏ trống = đúng theo số hộp)'),
       h('div', { style: 'display:flex;gap:12px;flex-wrap:wrap' }, pk.map(([x, inp]) => h('label', {}, `${x.code} (${x.unit})`, inp)))) : null,
     field('Giải trình bao bì (nếu lệch)', h('input', { name: 'packaging_note' })),
