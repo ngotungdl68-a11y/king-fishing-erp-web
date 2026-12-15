@@ -1085,7 +1085,7 @@ async function pageProducts(root) {
 // Khác "Cảnh báo & nhắc việc" (danh sách cảnh báo đầy đủ để xử lý): đây là màn hình nhìn nhanh tình hình sản xuất
 // và những việc đang chờ chính người dùng, mỗi ô dẫn tới đúng màn hình để làm.
 async function pageDashboard(root) {
-  const [d, al] = await Promise.all([api('/api/dashboard'), api('/api/alerts?pageSize=5&priority=0').catch(() => null)]);
+  const [d, al, ds] = await Promise.all([api('/api/dashboard'), api('/api/alerts?pageSize=5&priority=0').catch(() => null), api('/api/dossier').catch(() => null)]);
   const k = d.kpi, my = d.mine;
   const kpi = (label, v, cls, href, note) => h('a', { class: 'kpi ' + (cls || ''), href: href || null, style: 'text-decoration:none;color:inherit' }, h('span', { class: 'muted small' }, label), h('b', {}, nf(v)), note ? h('small', {}, note) : null);
   const TODO = [
@@ -1103,6 +1103,7 @@ async function pageDashboard(root) {
         kpi('Lệnh đang thực hiện', k.active, '', '#/lenh-sx'), kpi('Quá hạn', k.late, k.late ? 'bad' : '', '#/tien-do'), kpi('Nguy cơ chậm', k.at_risk, k.at_risk ? 'warn' : '', '#/tien-do'),
         kpi('Chờ vật tư', k.waiting_material, '', '#/cap-vat-tu', 'lệnh'), kpi('Còn thiếu đạt QC', k.missing_orders, '', '#/tien-do', 'lệnh'), kpi('Có hàng đạt QC chờ nhập kho', k.waiting_import_orders, '', '#/nhap-tp', 'lệnh'),
         kpi('Lô bán thành phẩm đang tồn', k.wip_lots, '', '#/ban-thanh-pham', k.wip_hold_lots ? `${nf(k.wip_hold_lots)} lô tạm giữ / lỗi / làm lại` : null), kpi('Bàn giao chưa ký nhận', k.transit, k.transit ? 'warn' : '', '#/ban-thanh-pham', 'phiếu'))),
+    typeof dossierCard === 'function' ? dossierCard(ds) : null, // V2.12: hồ sơ điện tử theo vị trí
     h('div', { class: 'dash-grid' },
       h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Việc đang chờ tôi'), h('span', { class: 'muted small' }, 'Theo vai trò đang dùng: ' + state.me.roleLabel)),
         h('ul', { class: 'todo' }, todo.length ? todo.map(([key, label, r]) => h('li', {}, h('a', { href: '#/' + r }, label, h('b', {}, nf(my[key]))))) : h('li', { class: 'none' }, 'Không có việc nào đang chờ bạn.'))),

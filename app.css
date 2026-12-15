@@ -329,3 +329,15 @@ dl.kv dt { color: var(--muted, #6b7280); } dl.kv dd { margin: 0; }
   .form-grid > :is(div, span):has(> button) > * { grid-row: 2; align-self: start; justify-self: start; }
   .form-grid > button { grid-row: span 1; align-self: start; }
 }
+/* V2.12 đợt 2 — trạng thái lô vật tư, phiếu BM-01, hồ sơ điện tử theo vị trí (màu nhận diện: kho xanh lá, quản lý nhóm vàng, nhân viên xanh dương, QC đỏ, kế toán xám) */
+.pill.lot-wait { background: #FFF7D6; color: #8A6100; }
+.pill.lot-hold { background: #FDECEC; color: #B42318; }
+.pill.lot-ok { background: #E7F6EC; color: #157F3B; }
+.pill.lot-off { background: #EEF0F3; color: #5B6573; }
+.kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 16px; margin: 4px 0 12px; }
+.kv > div { display: flex; flex-direction: column; gap: 2px; }
+.card.dossier .todo li a { display: flex; justify-content: space-between; gap: 12px; }
+.role-ico { display: inline-flex; width: 24px; height: 24px; border-radius: 50%; align-items: center; justify-content: center; font-size: 13px; vertical-align: middle; }
+.row.crit { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.row.crit input { flex: 1 1 120px; }
+abbr[title] { text-decoration: underline dotted; cursor: help; }

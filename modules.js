@@ -286,6 +286,8 @@ async function pageStock(root) {
     money ? field('Đơn giá (₫, để trống = theo danh mục)', h('input', { name: 'unit_price', type: 'number', min: 0 })) : null,
     field('Người nhận (ký nhận)', select('receiver_id', people.filter(p => p.id !== state.me.user.id).map(p => [p.id, p.full_name]))),
     field('Chứng từ liên quan', h('input', { name: 'ref', placeholder: 'vd: LSX-024' })),
+    fieldH('Mã lô vật tư', h('input', { name: 'lot_no', placeholder: 'vd: L2612-01' }), 'Phiếu nhập: lô in trên hàng / hóa đơn (trống thì tự đặt). Phiếu xuất: trống = tự lấy lô đạt chất lượng cũ trước.'),
+    fieldH('Số phiếu giấy (nếu có)', h('input', { name: 'paper_no' }), 'Phiếu đã lập trên giấy: ghi số để chống nhập trùng.'),
     field('Ghi chú', h('input', { name: 'note' })),
     h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Lập phiếu')));
   syncSrc();
