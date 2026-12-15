@@ -341,3 +341,7 @@ dl.kv dt { color: var(--muted, #6b7280); } dl.kv dd { margin: 0; }
 .row.crit { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
 .row.crit input { flex: 1 1 120px; }
 abbr[title] { text-decoration: underline dotted; cursor: help; }
+/* V2.12 đợt 3 — vật tư theo người giữ */
+.holders { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; padding: 4px 14px 14px; }
+.holder { text-align: left; background: #fff; border: 1px solid #D5DCE5; border-radius: 10px; padding: 10px 12px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; font: inherit; }
+.holder:hover { border-color: #1E3A5F; box-shadow: 0 1px 4px rgba(0,0,0,.08); }

@@ -51,6 +51,8 @@ async function pageLots(root) {
         h('td', { 'data-label': 'Trạng thái' }, lotPill(l.state)),
         h('td', { 'data-label': '' }, btn('Chi tiết lô', () => mlotPanel(l.id))))))),
       d.rows.length ? null : h('p', { class: 'empty' }, 'Không có lô vật tư ở trạng thái này.'))));
+  // V2.12 đợt 3: xác nhận tồn trước ngày áp dụng; trả nhà cung cấp chờ đối soát
+  if (typeof stockCountSection === 'function') root.append(await stockCountSection().catch(e => h('p', { class: 'error' }, e.message)), await supplierReturnsSection().catch(e => h('p', { class: 'error' }, e.message)));
 }
 
 const mlotPanel = (id) => openPanel('Lô vật tư', async (body, close) => {
@@ -80,12 +82,13 @@ const mlotPanel = (id) => openPanel('Lô vật tư', async (body, close) => {
 });
 const mlotActionPanel = (l, action, label, max, done) => openPanel(label + ' · lô ' + l.lot_no, (body, close) => {
   const qty = h('input', { name: 'qty', type: 'number', min: 0, step: 'any', max, value: max, required: true });
-  const f = h('form', { class: 'form-grid' }, fieldH('Số lượng (' + l.unit + ')', qty, `Tối đa ${nf(max)}. Một lô xử lý được từng phần.`),
+  const settle = action === 'tra_ncc' ? fieldH('Hình thức với nhà cung cấp *', select('settlement', [['cho_ncc_xac_nhan', 'Chờ nhà cung cấp xác nhận'], ['giam_cong_no', 'Trả hàng và trừ công nợ'], ['cho_hoan_tien', 'Trả hàng, chờ hoàn tiền'], ['cho_doi_hang', 'Trả hàng, chờ đổi vật tư']]), 'Công nợ chỉ điều chỉnh khi kế toán đối soát có căn cứ (11 → Công nợ phải trả).') : null;
+  const f = h('form', { class: 'form-grid' }, fieldH('Số lượng (' + l.unit + ')', qty, `Tối đa ${nf(max)}. Một lô xử lý được từng phần.`), settle,
     fieldH('Lý do / số biên bản *', h('input', { name: 'reason', required: true }), action === 'tra_ncc' ? 'VD: Biên bản trả hàng BB-01; công nợ nhà cung cấp do kế toán điều chỉnh theo biên bản.' : 'Ghi rõ căn cứ để người sau kiểm tra.'),
     fieldH('Vị trí để hàng', h('input', { name: 'location', value: l.location || '' }), 'Hàng cách ly / chờ trả phải để riêng, ghi vị trí.'),
     h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Xác nhận')));
   f.addEventListener('submit', async (e) => { e.preventDefault(); const v = Object.fromEntries(new FormData(f));
-    if (await tx(f.querySelector('button[type=submit]'), `/api/iqc/lots/${l.id}/action`, { action, ...v }, (r) => 'Đã ghi nhận' + (r.move_code ? ` · phiếu xuất ${r.move_code}` : ''))) { close(); done(); } });
+    if (await tx(f.querySelector('button[type=submit]'), `/api/iqc/lots/${l.id}/action`, { action, ...v }, (r) => 'Đã ghi nhận' + (r.move_code ? ` · phiếu xuất ${r.move_code}` : '') + (r.return_code ? ` · ${r.return_code} chờ kế toán đối soát` : ''))) { close(); done(); } });
   put(body, h('p', { class: 'muted small' }, action === 'tra_ncc' || action === 'loai_bo' ? 'Phần mềm lập một phiếu xuất đã xác nhận để giảm tồn đúng một lần.' : 'Chỉ chuyển trạng thái, không đổi tồn kho.'), f);
 });
 

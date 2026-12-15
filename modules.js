@@ -17,7 +17,7 @@ const ENUMS = {
   consume_method: [['dinh_muc', 'Theo định mức từng bộ'], ['chu_ky', 'Theo chu kỳ sử dụng'], ['dong_goi', 'Theo số hộp khi đóng gói']]
 };
 const REF_SOURCE = { department_id: 'departments', workshop_id: 'workshops', warehouse_id: 'warehouses', brand_id: 'brands', manager_id: 'people', leader_id: 'people', keeper_id: 'people', parent_id: 'teams', team_id: 'teams' };
-const MOVE_STATUS = { cho_ky_nhan: ['Chờ ký nhận', 'p1'], da_ky_nhan: ['Đã ký nhận', 'ok'], da_huy: ['Đã hủy', 'off'] };
+const MOVE_STATUS = { cho_ky_nhan: ['Chờ ký nhận', 'p1'], da_ky_nhan: ['Đã ký nhận', 'ok'], da_huy: ['Đã hủy', 'off'], nhan_thieu: ['Nhận thiếu', 'p1'], tu_choi: ['Từ chối', 'off'], chuyen_doi: ['Ghi nhận lô tồn chuyển đổi (không đổi tồn)', 'off'] };
 
 function put(root, ...kids) { root.replaceChildren(...kids.flat().filter(k => k != null && k !== false)); }
 function field(label, input) { return h('label', {}, label, input); }
@@ -286,7 +286,8 @@ async function pageStock(root) {
     money ? field('Đơn giá (₫, để trống = theo danh mục)', h('input', { name: 'unit_price', type: 'number', min: 0 })) : null,
     field('Người nhận (ký nhận)', select('receiver_id', people.filter(p => p.id !== state.me.user.id).map(p => [p.id, p.full_name]))),
     field('Chứng từ liên quan', h('input', { name: 'ref', placeholder: 'vd: LSX-024' })),
-    fieldH('Mã lô vật tư', h('input', { name: 'lot_no', placeholder: 'vd: L2612-01' }), 'Phiếu nhập: lô in trên hàng / hóa đơn (trống thì tự đặt). Phiếu xuất: trống = tự lấy lô đạt chất lượng cũ trước.'),
+    fieldH('Mã lô nhà cung cấp (phiếu nhập)', h('input', { name: 'supplier_lot', placeholder: 'lô in trên hàng' }), 'Ghi đúng mã lô nhà cung cấp in trên hàng / phiếu giao; phần mềm không tự thay.'),
+    fieldH('Mã lô vật tư (nội bộ)', h('input', { name: 'lot_no', placeholder: 'vd: L2612-01' }), 'Phiếu nhập: chỉ ghi khi công ty đặt mã riêng (trống = dùng mã lô nhà cung cấp, không có thì tự đặt). Phiếu xuất: trống = tự lấy lô đạt chất lượng cũ trước.'),
     fieldH('Số phiếu giấy (nếu có)', h('input', { name: 'paper_no' }), 'Phiếu đã lập trên giấy: ghi số để chống nhập trùng.'),
     field('Ghi chú', h('input', { name: 'note' })),
     h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Lập phiếu')));

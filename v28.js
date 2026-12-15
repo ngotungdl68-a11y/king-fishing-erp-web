@@ -269,12 +269,14 @@ async function pagePurchaseOrders(root) {
     if (await tx(f.querySelector('button[type=submit]'), '/api/purchase-orders', b, r => `Đã lập ${r.code}, chờ duyệt`)) render(); });
   const approve = (p) => async (e) => { if (await tx(e.currentTarget, `/api/purchase-orders/${p.id}/approve`, {}, 'Đã duyệt đơn mua')) render(); };
   const receive = (p) => () => openPanel('Hàng về theo đơn mua · ' + p.code, (body, close) => {
-    const inputs = p.lines.map(l => [l, h('input', { type: 'number', min: 0, step: 'any', max: l.qty - l.received_qty - l.pending, value: Math.max(0, l.qty - l.received_qty - l.pending), style: 'width:110px', 'aria-label': 'Số về ' + l.code })]);
+    const inputs = p.lines.map(l => [l, h('input', { type: 'number', min: 0, step: 'any', max: l.qty - l.received_qty - l.pending, value: Math.max(0, l.qty - l.received_qty - l.pending), style: 'width:110px', 'aria-label': 'Số về ' + l.code }),
+      h('input', { style: 'width:120px', placeholder: 'lô in trên hàng', 'aria-label': 'Mã lô nhà cung cấp ' + l.code }), h('input', { style: 'width:120px', placeholder: 'nếu cần', 'aria-label': 'Mã lô nội bộ ' + l.code })]);
     const g = h('form', { class: 'form-grid' }, field('Ngày chứng từ', h('input', { name: 'doc_date', type: 'date', value: td() })), field('Số hóa đơn', h('input', { name: 'invoice_no' })),
-      h('div', { style: 'grid-column:1/-1' }, h('table', { class: 'mini' }, h('thead', {}, h('tr', {}, ['Vật tư', 'Đặt', 'Đã nhận', 'Đang chờ ký', 'Về lần này'].map(x => h('th', { scope: 'col' }, x)))),
-        h('tbody', {}, inputs.map(([l, i]) => h('tr', {}, h('td', {}, `${l.code} · ${l.name}`), h('td', { class: 'num' }, nf(l.qty)), h('td', { class: 'num' }, nf(l.received_qty)), h('td', { class: 'num' }, nf(l.pending)), h('td', {}, i)))))),
+      h('div', { style: 'grid-column:1/-1' }, h('table', { class: 'mini' }, h('thead', {}, h('tr', {}, ['Vật tư', 'Đặt', 'Đã nhận', 'Đang chờ ký', 'Về lần này', 'Mã lô nhà cung cấp', 'Mã lô nội bộ'].map(x => h('th', { scope: 'col' }, x)))),
+        h('tbody', {}, inputs.map(([l, i, sl, il]) => h('tr', {}, h('td', {}, `${l.code} · ${l.name}`), h('td', { class: 'num' }, nf(l.qty)), h('td', { class: 'num' }, nf(l.received_qty)), h('td', { class: 'num' }, nf(l.pending)), h('td', {}, i), h('td', {}, sl), h('td', {}, il)))))),
+      h('p', { class: 'muted small', style: 'grid-column:1/-1' }, 'Ghi đúng mã lô in trên hàng / phiếu giao của nhà cung cấp. Mã lô nội bộ chỉ ghi khi công ty đặt mã riêng; trống cả hai thì phần mềm tự đặt mã lô.'),
       submitBtn('Lập phiếu nhập (thủ kho ký)'));
-    g.addEventListener('submit', async (e) => { e.preventDefault(); const b = formObj(g); b.lines = inputs.filter(([, i]) => Number(i.value) > 0).map(([l, i]) => ({ line_id: l.id, qty: Number(i.value) }));
+    g.addEventListener('submit', async (e) => { e.preventDefault(); const b = formObj(g); b.lines = inputs.filter(([, i]) => Number(i.value) > 0).map(([l, i, sl, il]) => ({ line_id: l.id, qty: Number(i.value), supplier_lot: sl.value.trim(), lot_no: il.value.trim() }));
       if (await tx(g.querySelector('button[type=submit]'), `/api/purchase-orders/${p.id}/receive`, b, r => `Đã lập ${r.codes.join(', ')} — thủ kho ký số thực nhận, công nợ phải trả tự ghi`)) { close(); render(); } });
     put(body, g);
   });
@@ -332,7 +334,10 @@ async function pageDebts(root, sideFixed) {
 }
 const pageDebtsAll = (root) => pageDebts(root, null);
 const pageReceivable = (root) => pageDebts(root, 'phai_thu');
-const pagePayable = (root) => pageDebts(root, 'phai_tra');
+const pagePayable = async (root) => { // V2.12 đợt 3: thêm đối soát trả nhà cung cấp
+  await pageDebts(root, 'phai_tra');
+  if (typeof supplierReturnsSection === 'function') root.append(await supplierReturnsSection().catch(e => h('p', { class: 'error' }, e.message)));
+};
 
 // =========================== 11. KẾ TOÁN & BÁO CÁO ===========================
 const accf = { period: ym(), team_id: '', sku_id: '', contract: '' };

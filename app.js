@@ -110,7 +110,8 @@ const MENU = [
   { label: '04. Kho & Vật tư sản xuất', desc: 'Nhập, xuất, tồn vật tư; lô vật tư theo trạng thái chất lượng', icon: I.box, subs: [
     ['Tồn kho & phiếu kho', 'kho', 'Phiếu nhập / xuất, ký nhận, tồn vật tư và thành phẩm'],
     ['Lô vật tư theo trạng thái', 'kho-lo', 'Chờ kiểm tra, đạt, cách ly, chờ trả nhà cung cấp'],
-    ['Giao nhận vật tư (BM-01A, BM-02)', 'kho-giao-nhan', 'Kho → quản lý nhóm → nhân viên']] },
+    ['Giao nhận vật tư (BM-01A, BM-02)', 'kho-giao-nhan', 'Kho → quản lý nhóm → nhân viên'],
+    ['Vật tư theo người giữ', 'kho-nguoi-giu', 'Ai đang giữ, bao nhiêu, đã dùng, còn lại; đối chiếu cuối ngày']] },
   { label: '05. Chất lượng & Hao hụt', desc: 'Kiểm tra vật tư đầu vào, tiêu chuẩn, thông số kiểm soát', icon: I.shield, subs: [
     ['Kiểm tra vật tư đầu vào (BM-01)', 'qc-dau-vao', 'Phiếu kiểm tra theo lô, phê duyệt, in phiếu'],
     ['Tiêu chuẩn kiểm tra vật tư', 'qc-tieu-chuan', 'Tiêu chí theo nhóm / mã vật tư, có phiên bản'],
@@ -407,7 +408,7 @@ function pageSoon(root, title) {
   root.replaceChildren(h('section', { class: 'card' }, h('p', { class: 'empty' }, `Phân hệ “${title}” sẽ triển khai sau khi bộ khung giao diện, phân quyền và logic kiểm soát dùng chung đạt kiểm thử (Quy chuẩn V2.1, mục 13).`)));
 }
 
-const PAGES = { 'kho-lo': pageLots, 'kho-giao-nhan': pageHandover, 'qc-dau-vao': pageIqc, 'qc-tieu-chuan': pageIqcStandards, 'qc-thong-so': pageControlParams, 'ke-hoach': pagePlans, 'lenh-sx': pageOrders, 'lich-sx': pageSchedule, 'cap-vat-tu': pageMatRequests, 'phan-cong': pageAssign, 'bao-cao-sl': pageReports2, 'bao-loi': pageReports2, 'nhap-tp': pageFgReceipts, 'ban-thanh-pham': pageWip, 'tien-do': pageProgress, 'thong-ke': pageStats, 'san-pham': pageProducts, 'phe-duyet': pageApprovalsAll, 'kho': pageStock, 'danh-muc': pageCatalog, 'tai-khoan': pageUsers, 'doi-mat-khau': pagePassword, 'canh-bao': pageAlerts, 'uy-quyen': pageDelegations, 'nhat-ky': pageAudit, 'giao-viec': pageTasks, 'san-luong': pageLabor, 'ky-ke-toan': pageLockPeriods, 'dieu-hanh': pageDashboard,
+const PAGES = { 'kho-lo': pageLots, 'kho-nguoi-giu': pageHolders, 'kho-giao-nhan': pageHandover, 'qc-dau-vao': pageIqc, 'qc-tieu-chuan': pageIqcStandards, 'qc-thong-so': pageControlParams, 'ke-hoach': pagePlans, 'lenh-sx': pageOrders, 'lich-sx': pageSchedule, 'cap-vat-tu': pageMatRequests, 'phan-cong': pageAssign, 'bao-cao-sl': pageReports2, 'bao-loi': pageReports2, 'nhap-tp': pageFgReceipts, 'ban-thanh-pham': pageWip, 'tien-do': pageProgress, 'thong-ke': pageStats, 'san-pham': pageProducts, 'phe-duyet': pageApprovalsAll, 'kho': pageStock, 'danh-muc': pageCatalog, 'tai-khoan': pageUsers, 'doi-mat-khau': pagePassword, 'canh-bao': pageAlerts, 'uy-quyen': pageDelegations, 'nhat-ky': pageAudit, 'giao-viec': pageTasks, 'san-luong': pageLabor, 'ky-ke-toan': pageLockPeriods, 'dieu-hanh': pageDashboard,
   // V2.8
   'dm-nvl': pageNvl, 'dm-btp': pageBtp, 'dm-tp': pageFinished, 'dm-quy-cach': pagePackSpecsAll, 'dm-quy-chuan': pageStandards, 'dm-spm': pageNpd,
   'dt-ncc': pageSuppliers, 'dt-kh': pageCustomers, 'dt-thuong-hieu': pageBrands, 'dt-de-nghi-mua': pagePurchaseRequests, 'dt-don-mua': pagePurchaseOrders, 'dt-giao-hang': pageDeliveries, 'dt-cong-no': pageDebtsAll,
