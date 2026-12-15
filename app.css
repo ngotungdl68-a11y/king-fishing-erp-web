@@ -355,6 +355,18 @@ abbr[title] { text-decoration: underline dotted; cursor: help; }
 .zone-todo { background: #FFF4E5; border-color: #F2B366; }
 .zone-do { background: #EEF5FD; border-color: #8DB4E2; }
 .zone-watch { background: #F4F5F7; border-color: #D5D9DE; }
+.zone-wait { background: #FFFBE6; border-color: #E6CF6E; } /* V2.13.1: khu vực 3 — chờ người khác xử lý (vàng nhạt, mặc định thu gọn) */
+.zone-wait > details > summary, .zone-watch > details > summary { cursor: pointer; font-weight: 600; font-size: 15px; }
+.zone-num { display: inline-block; min-width: 20px; height: 20px; line-height: 20px; text-align: center; border-radius: 50%; background: #fff; border: 1px solid currentColor; font-size: 12px; margin-right: 6px; }
+.role-chip { display: inline-block; padding: 2px 10px; border-radius: 12px; background: #0B2545; color: #fff; font-size: 13px; font-weight: 600; }
+.todo-item { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px dashed #F2B366; }
+.todo-item:last-child { border-bottom: 0; }
+.todo-item .why { font-size: 12px; color: #6B5A3A; }
+.proc-steps { margin: 4px 0; padding-left: 18px; }
+.proc-steps li { margin: 4px 0; }
+.view-toggle { display: inline-flex; border: 1px solid #C9CED6; border-radius: 8px; overflow: hidden; }
+.view-toggle button { border: 0; background: #fff; padding: 4px 10px; cursor: pointer; font-size: 13px; }
+.view-toggle button[aria-pressed=true] { background: #0B2545; color: #fff; }
 .zone-badge { font-size: 12px; padding: 1px 8px; border-radius: 10px; background: #fff; border: 1px solid currentColor; }
 .f-auto, input.f-auto, td.f-auto { background: #EAF4FF !important; }
 .f-decide, input.f-decide, td.f-decide { background: #FFF8DB !important; }

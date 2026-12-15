@@ -18,9 +18,9 @@ function missionBar(text) {
 function zone(kind, title, body, { count, collapsed } = {}) {
   const head = h('div', { class: 'zone-head' }, h('h3', {}, title), count != null ? h('span', { class: 'zone-badge' }, nf(count) + ' việc') : null);
   const inner = Array.isArray(body) ? body : [body];
-  if (kind === 'watch') {
-    const det = h('details', { open: !collapsed }, h('summary', {}, title), ...inner);
-    return h('section', { class: 'zone zone-watch', 'aria-label': title }, det);
+  if (kind === 'watch' || kind === 'wait') {
+    const det = h('details', { open: kind === 'wait' ? collapsed === false : !collapsed }, h('summary', {}, title, count != null ? h('span', { class: 'zone-badge', style: 'margin-left:8px' }, nf(count) + ' việc') : null), ...inner);
+    return h('section', { class: 'zone zone-' + kind, 'aria-label': title }, det);
   }
   return h('section', { class: 'zone zone-' + kind, 'aria-label': title }, head, ...inner);
 }
@@ -38,6 +38,13 @@ function nextStep(x) {
 const numCell = (v, cls) => h('td', { class: 'num ' + (cls || 'f-auto') }, v == null ? '—' : nf(v));
 const pct = (v) => v == null ? 'Không áp dụng (mẫu số 0)' : String(v).replace('.', ',') + '%';
 
+// V2.13.2 quyết định 2: phạm vi vận hành ERP — BM-04 / BM-07 chỉ bắt buộc từ ngày bắt đầu vận hành (có phát sinh nghiệp vụ)
+function opsNote(d) {
+  const o = d.ops_start;
+  if (!o) return h('p', { class: 'small f-decide', style: 'padding:6px' }, 'Chưa khai báo ngày bắt đầu vận hành ERP: mọi ngày có sản lượng đều phải xác nhận. Giám đốc khai báo tại 05 → Thông số kiểm soát ("Ngày bắt đầu vận hành ERP") hoặc qua phiếu chuyển đổi dữ liệu đã duyệt.');
+  const txt = `Phạm vi vận hành ERP từ ${dmy(o.date)} (${o.source === 'thong_so' ? 'thông số đã duyệt' : 'sau ngày chốt chuyển đổi ' + (o.code || '')}). Ngày trước đó là dữ liệu lịch sử — chuyển đổi, đối chiếu riêng; không bắt buộc xác nhận.`;
+  return h('p', { class: 'small ' + (d.in_ops === false ? 'f-ro' : 'muted'), style: 'padding:4px 6px' }, d.in_ops === false ? 'Ngày đang xem nằm ngoài phạm vi vận hành ERP. ' + txt : txt);
+}
 // ---------- Chuyển vật tư / bán thành phẩm sang lệnh khác (mục 1.5) ----------
 function carryoverPanel(o) {
   openPanel(`Chuyển sang lệnh khác · ${o.code}`, async (body, close) => {
@@ -122,7 +129,7 @@ async function pageDaily(root) {
     h('tbody', {}, d.balances.map(b => h('tr', {}, h('td', {}, b.label), ...['dau', 'tang', 'giam', 'cuoi'].map(k => h('td', { class: 'num f-auto' }, nf(b[k]) + (b.unit ? ' ' + b.unit : ''))))))) : null;
   const fg = h('p', { class: 'small' }, `Đóng hộp đủ trong ngày: ${nf(d.fg.hop_du)} hộp (${nf(d.fg.bo_trong_hop)} bộ) · Đã nhập kho: ${nf(d.fg.nhap_kho_bo)} bộ`, d.labor_held && d.labor_held.bo ? ` · Tiền công tạm giữ chờ phân chia: ${nf(d.labor_held.bo)} bộ` + (d.show_money ? ` (${nf(d.labor_held.tien)}đ)` : '') : '');
   const flow = zone('watch', 'Trách nhiệm và bước tiếp theo', [nextStep(d.flow), rec ? h('p', { class: 'small' }, `Phiếu ${rec.code} · phiên bản ${rec.version}${rec.explanation ? ' · Giải trình: ' + rec.explanation : ''}${rec.kho_by ? ' · Kho xác nhận: ' + rec.kho_by : ''}${rec.acc_by ? ' · Kế toán đối chiếu: ' + rec.acc_by : ''}`) : null, d.changed_after ? h('p', { class: 'f-warn small' }, 'Có chứng từ phát sinh / điều chỉnh sau khi xác nhận — số liệu dưới đây là số hiện tại, cần xác nhận lại.') : null]);
-  put(root, h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Báo cáo sản lượng ngày (BM-04) — ' + d.team_name)), missionBar(d.mission), tools),
+  put(root, h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Báo cáo sản lượng ngày (BM-04) — ' + d.team_name)), missionBar(d.mission), tools, opsNote(d)),
     zone('todo', 'Việc cần tôi xử lý', todoBody, { count: d.todo.length }), zone('watch', 'Số liệu ngày ' + dmy(d.date) + ' (phần mềm tự tổng hợp từ chứng từ)', [table, fg, bal, colorLegend()]), flow);
 }
 function confirmDailyPanel(d) {
@@ -164,7 +171,7 @@ async function pageChecks(root) {
     h('tbody', {}, d.items.filter(x => x.when === w).map(x => h('tr', {}, h('td', { class: 'wrap' }, x.label), h('td', { class: 'small ' + (x.auto ? 'f-auto' : '') }, x.auto ? 'Tự động từ chứng từ' : 'Xác nhận thực tế'),
       h('td', { class: STC[x.status] }, x.status_label), h('td', { class: 'wrap' }, x.auto ? docLinks(x.docs) : (x.evidence || '—')), h('td', { class: 'wrap small' }, [x.missing, x.note, x.reason ? 'Lý do: ' + x.reason : null].filter(Boolean).join(' · ') || ''),
       h('td', {}, d.can_mark ? btn(x.auto ? 'Ghi chú' : 'Cập nhật', () => checkItemPanel(d, x)) : null)))))));
-  put(root, h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Kiểm tra công việc hằng ngày (BM-07) — ' + d.team_name)), missionBar(d.mission), tools),
+  put(root, h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Kiểm tra công việc hằng ngày (BM-07) — ' + d.team_name)), missionBar(d.mission), tools, opsNote(d)),
     zone('todo', 'Việc cần tôi xử lý', todo, { count: d.todo.length }),
     zone('do', 'Thực hiện công việc', [h('p', { class: 'muted small' }, 'Việc có chứng từ (phân công, cấp phát, sản lượng, kiểm tra chất lượng, hàng lỗi, đối chiếu vật tư, bàn giao thành phẩm, báo cáo ngày) tự cập nhật. Việc thực tế (dụng cụ, mẫu đầu, điều kiện làm việc, đào tạo, vệ sinh) do quản lý nhóm đánh dấu, người kiểm tra xác nhận. "Không áp dụng" phải ghi lý do và không dùng cho việc bắt buộc của ngày có sản xuất.'), ...groups]),
     zone('watch', 'Trách nhiệm và bước tiếp theo', nextStep({ made_by: rec ? rec.manager : 'Quản lý nhóm', status: rec ? { dang_thuc_hien: 'Đang thực hiện', cho_xac_nhan: 'Chờ người kiểm tra xác nhận', hoan_thanh: 'Hoàn thành' }[rec.status] : 'Chưa thực hiện',
@@ -213,7 +220,7 @@ async function pageMonthly(root) {
     h('div', { class: 'kpi f-auto' }, h('span', { class: 'muted small' }, 'Hoàn thành KH đạt · lỗi lần đầu'), h('b', {}, `${pct(x.plan.ty_le_hoan_thanh_dat)} · ${pct(x.total.ty_le_loi_lan_dau)}`)));
   const verBox = d.versions.length ? h('ul', { class: 'small' }, d.versions.map(v => h('li', {}, `Phiên bản ${v.version} — chốt ${String(v.locked_at).slice(0, 10)} bởi ${v.locked_by}${v.reason ? ' · ' + v.reason : ''} `, btn('Xem', async () => { const vv = await api(`/api/reports/monthly/${r.id}/version/${v.version}`); printMonthly({ ...d, data: vv.data, record: { ...r, version: v.version } }); })))) : null;
   const adjust = r && r.status === 'da_chot' && (state.me.sensitive) ? btn('Lập điều chỉnh (có chứng từ, phê duyệt lại)', async (e) => { const reason = prompt('Lý do / chứng từ điều chỉnh:'); if (reason && await tx(e.currentTarget, `/api/reports/monthly/${r.id}/adjust`, { reason }, 'Đã mở điều chỉnh — chạy lại các bước xác nhận')) render(); }) : null;
-  put(root, h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Báo cáo tổng hợp tháng (BM-06) — ' + d.team_name)), missionBar(d.mission), tools),
+  put(root, h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Báo cáo tổng hợp tháng (BM-06) — ' + d.team_name)), missionBar(d.mission), tools, opsNote(d)),
     zone('todo', 'Việc cần tôi xử lý', todo, { count: d.todo.length }),
     d.changed_after_lock ? h('p', { class: 'f-warn', style: 'padding:6px' }, 'Báo cáo đã chốt. Chứng từ phát sinh sau khi chốt không làm thay đổi báo cáo — nếu cần, lập điều chỉnh có phê duyệt.') : null,
     zone('watch', `Tháng ${d.period}${r ? ' · ' + r.status_label + (r.version ? ' · phiên bản ' + r.version : '') : ' · chưa lập'}`, [head, h('h3', {}, 'Kết quả sản xuất, chất lượng'), res, h('h3', {}, 'Số dư đầu kỳ / phát sinh / cuối kỳ'), bal, h('h3', {}, 'Vật tư, hao hụt, thu hồi'), mat, h('h3', {}, 'Tiền công'), lab, h('h3', {}, 'Việc và chứng từ chưa hoàn thành'), openList]),
@@ -278,9 +285,11 @@ function viewLib(code, kind) {
 }
 async function pageLibrary(root) {
   const d = await api('/api/library');
+  // V2.13.2 quyết định 5: giai đoạn vận hành thử — phiên bản chờ ban hành không là việc hằng ngày của giám đốc; chỉ ban hành khi đã đối chiếu đầy đủ với phần mềm
   const pend = d.forms.concat(d.others).filter(f => f.pending && d.can_approve);
+  const trialNote = h('p', { class: 'small f-decide', style: 'padding:6px' }, 'Giai đoạn vận hành thử: tiếp tục dùng bộ biểu mẫu V02 và hướng dẫn V04. Chưa ban hành chính thức cho đến khi đối chiếu đầy đủ với phần mềm.');
   const todo = pend.length ? h('table', { class: 'mini cards' }, h('tbody', {}, pend.map(f => h('tr', {}, h('td', {}, h('b', {}, f.code)), h('td', {}, f.name), h('td', { class: 'f-decide' }, `Phiên bản ${f.pending.version} chờ duyệt`), h('td', { class: 'wrap small' }, f.pending.change_note),
-    h('td', {}, btn('Duyệt, ghi ngày hiệu lực', async (e) => { const eff = prompt('Ngày hiệu lực (yyyy-mm-dd):', new Date().toISOString().slice(0, 10)); if (eff && await tx(e.currentTarget, `/api/library/versions/${f.pending.id}/decide`, { effective_date: eff }, 'Đã phê duyệt phiên bản')) render(); }, true)))))) : emptyTodo();
+    h('td', {}, btn('Ban hành chính thức (sau khi đã đối chiếu)', async (e) => { const eff = prompt('Ngày hiệu lực (yyyy-mm-dd):', new Date().toISOString().slice(0, 10)); if (eff && await tx(e.currentTarget, `/api/library/versions/${f.pending.id}/decide`, { reconciled: confirm('Bộ biểu mẫu này đã được đối chiếu đầy đủ với phần mềm và sẵn sàng ban hành chính thức?'), effective_date: eff }, 'Đã phê duyệt phiên bản')) render(); }, true)))))) : emptyTodo();
   const rows = d.forms.map(f => h('tr', {}, h('td', {}, h('b', {}, f.code)), h('td', { class: 'wrap' }, f.name, f.note ? h('div', { class: 'muted small' }, f.note) : null), h('td', { class: 'small' }, f.performer), h('td', { class: 'small' }, f.confirmer),
     h('td', { class: 'small' }, f.current ? `v${f.current.version} · hiệu lực ${dmy(f.current.effective_date)} · ${f.current.approved_by}` : h('span', { class: 'f-decide' }, 'Chưa phê duyệt')),
     h('td', {}, h('div', { style: 'display:flex;gap:4px;flex-wrap:wrap' }, btn('Bản trống', () => viewLib(f.code, 'blank')), btn('Bản điền mẫu', () => viewLib(f.code, 'sample')),
@@ -291,7 +300,8 @@ async function pageLibrary(root) {
   const files = d.private_files ? h('p', {}, 'Tải bản Word: ', h('a', { href: '/api/library/file/V02_Bieu_mau_ban_trong.docx' }, 'Bộ 12 biểu mẫu bản trống'), ' · ', h('a', { href: '/api/library/file/V02_Bieu_mau_dien_mau.docx' }, 'Bản điền mẫu'), ' · ', h('a', { href: '/api/library/file/V04_Huong_dan_quy_trinh.docx' }, 'Hướng dẫn V04'))
     : h('p', { class: 'muted small' }, 'Tệp Word gốc là tài liệu nội bộ — chỉ tải được trên máy chủ của công ty. Có thể xem và in bản trống ngay trên màn hình.');
   put(root, h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Thư viện biểu mẫu')), missionBar(d.mission), h('p', { class: 'muted small' }, 'Lưu trữ, xem, in biểu mẫu và hướng dẫn. Nhập liệu thực hiện tại chức năng ERP tương ứng — thư viện không có ô nhập liệu riêng.')),
-    zone('todo', 'Việc cần tôi xử lý', todo, { count: pend.length }),
+    zone('todo', 'Việc cần tôi xử lý', emptyTodo(), { count: 0 }), trialNote,
+    pend.length ? zone('watch', `Phiên bản chờ ban hành chính thức (${pend.length}) — chỉ ban hành khi đã đối chiếu đầy đủ với phần mềm`, todo, { collapsed: true }) : null,
     zone('watch', 'Bộ 12 biểu mẫu V02', [h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Mã', 'Biểu mẫu', 'Người thực hiện', 'Người xác nhận', 'Phiên bản đang hiệu lực', ''].map(t => h('th', {}, t)))), h('tbody', {}, rows))), files]),
     zone('watch', 'Hướng dẫn, sơ đồ, bìa hồ sơ', others), zone('watch', 'Giải thích thuật ngữ, từ viết tắt', gloss, { collapsed: true }));
 }
@@ -391,9 +401,9 @@ async function pageConversion(root) {
   if (det && det.can_reconcile) todo.push(h('div', {}, 'Phương án B: lập đối chiếu tại ngày chốt ', btn('Lập đối chiếu tại ngày chốt', async (e) => { if (await tx(e.currentTarget, `/api/conversion/${det.id}/reconcile`, {}, 'Đã lập — nhập số thực tế tại ngày chốt')) render(); }, true),
     ' ', btn('Gửi duyệt đối chiếu', async (e) => { if (await tx(e.currentTarget, `/api/conversion/${det.id}/submit`, {}, 'Đã gửi duyệt')) render(); })));
   const create = !cur && d.can_create ? zone('do', 'Thực hiện công việc', (() => {
-    const f = h('form', { class: 'form-grid' }, field('Phương án', select('method', [['A', 'A — Nhập số dư tại ngày chốt; chứng từ trước ngày chốt chỉ lưu lịch sử'], ['B', 'B — Nhập tồn đầu kỳ tại ngày trước đó, ghi lần lượt giao dịch đến ngày chốt']], 'A')),
+    const f = h('form', { class: 'form-grid' }, field('Phương án', select('method', [['A', 'A (ưu tiên theo quyết định giám đốc) — Nhập số dư thực tế tại ngày chốt; chứng từ trước ngày chốt chỉ lưu lịch sử'], ['B', 'B (dự phòng) — Nhập tồn đầu kỳ tại ngày trước đó, ghi lần lượt giao dịch đến ngày chốt']], 'A')),
       fieldH('Ngày chốt chuyển đổi (giám đốc chọn) *', h('input', { name: 'cutoff_date', type: 'date', required: true })), fieldH('Ngày tồn đầu kỳ (phương án B)', h('input', { name: 'opening_date', type: 'date' })), fieldH('Ghi chú', h('input', { name: 'note' })),
-      h('p', { class: 'muted small', style: 'grid-column:1/-1' }, 'Chỉ một phiếu chuyển đổi, một phương án — không dùng đồng thời hai phương án cho cùng số lượng / giá trị. Phần mềm tự lấy số ERP tại ngày để đối chiếu.'),
+      h('p', { class: 'muted small', style: 'grid-column:1/-1' }, 'Ưu tiên phương án A: nhập số dư thực tế tại ngày chốt, chứng từ trước ngày chốt chỉ lưu lịch sử — không tính trùng tồn kho, tiền công. Ngày chốt chính thức do giám đốc quyết định sau khi nghiệm thu ERP; trong giai đoạn thử chỉ lập phiếu trên môi trường thử. Chỉ một phiếu chuyển đổi, một phương án.'),
       h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Lập phiếu chuyển đổi')));
     f.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(f.querySelector('button[type=submit]'), '/api/conversion', Object.fromEntries(new FormData(f)), (o) => 'Đã lập ' + o.code)) render(); });
     return f;
@@ -405,16 +415,25 @@ async function pageConversion(root) {
     const groups = Object.entries(d.items).map(([k, it]) => {
       const ls = det.lines.filter(l => l.item === k && (det.status === 'da_ap_dung' || det.status === 'cho_duyet_doi_chieu' || det.status === 'hoan_tat' ? true : l.phase === 'mo_dau'));
       if (!ls.length) return null;
-      return h('details', { open: ls.some(l => l.need_explain) }, h('summary', {}, `${it.label} (${ls.length}) — ${it.how}`), h('table', { class: 'mini cards' }, h('thead', {}, h('tr', {}, ['Bước', 'Đối tượng', 'Số ERP (trước)', 'Số thực tế', 'Chênh', 'Giải trình', 'Số ERP sau áp dụng'].map(t => h('th', {}, t)))),
-        h('tbody', {}, ls.map(l => { const canEdit = edit && ((det.can_edit && l.phase === 'mo_dau') || (det.can_reconcile && l.phase === 'doi_chieu')) && it.effect !== 'kiem_ke';
-          const ci = h('input', { type: 'number', step: 'any', value: l.counted_qty == null ? '' : l.counted_qty, class: 'f-user', disabled: !canEdit, 'aria-label': 'Số thực tế ' + l.label }), ei = h('input', { value: l.explanation || '', disabled: !canEdit, 'aria-label': 'Giải trình ' + l.label });
-          if (canEdit) inputs.push({ id: l.id, ci, ei });
-          return h('tr', {}, h('td', { class: 'small' }, l.phase === 'mo_dau' ? (det.method === 'A' ? 'Ngày chốt' : 'Đầu kỳ') : 'Đối chiếu ngày chốt'), h('td', { class: 'wrap' }, l.label), h('td', { class: 'num f-auto' }, nf(l.system_qty) + ' ' + (l.unit || '')), h('td', {}, ci),
+      const blank = ls.filter(l => l.must_count && l.counted_qty == null).length;
+      return h('details', { open: ls.some(l => l.need_explain) || (edit && blank > 0 && ls.length <= 8) }, h('summary', {}, `${it.label} (${ls.length}) — ${it.how}`, blank ? h('span', { class: 'f-warn small', style: 'margin-left:6px;padding:0 4px' }, `${blank} dòng chưa kiểm kê`) : h('span', { class: 'f-done small', style: 'margin-left:6px;padding:0 4px' }, 'đã kiểm kê đủ')),
+        h('table', { class: 'mini cards' }, h('thead', {}, h('tr', {}, ['Bước', 'Đối tượng', 'Số ERP (trước)', 'Số thực tế', 'Tình trạng kiểm kê', 'Chênh', 'Giải trình', 'Số ERP sau áp dụng'].map(t => h('th', {}, t)))),
+        h('tbody', {}, ls.map(l => { const canEdit = edit && ((det.can_edit && l.phase === 'mo_dau') || (det.can_reconcile && l.phase === 'doi_chieu')) && l.must_count;
+          // Ô trống = chưa kiểm kê (khác số 0); "Đã kiểm đếm, khớp" = số thực tế bằng số ERP
+          const ci = h('input', { type: 'number', step: 'any', value: l.counted_qty == null || l.matched ? '' : l.counted_qty, placeholder: l.matched ? 'Khớp ' + nf(l.system_qty) : 'Chưa kiểm kê', class: 'f-user', disabled: !canEdit, 'aria-label': 'Số thực tế ' + l.label });
+          const mk = h('input', { type: 'checkbox', checked: !!l.matched, disabled: !canEdit, 'aria-label': 'Đã kiểm đếm, khớp ' + l.label });
+          mk.addEventListener('change', () => { ci.disabled = mk.checked || !canEdit; if (mk.checked) ci.value = ''; });
+          if (l.matched) ci.disabled = true;
+          const ei = h('input', { value: l.explanation || '', disabled: !canEdit, 'aria-label': 'Giải trình ' + l.label });
+          if (canEdit) inputs.push({ id: l.id, ci, ei, mk });
+          const st = !l.must_count ? h('span', { class: 'small muted' }, 'Tự tính') : l.count_state === 'chua_kiem_ke' ? h('span', { class: 'small f-warn' }, 'Chưa kiểm kê') : h('span', { class: 'small f-done' }, (l.count_state === 'khop' ? 'Đã kiểm đếm, khớp' : 'Đã nhập số thực tế') + (l.counted_by_name ? ' · ' + l.counted_by_name : ''));
+          return h('tr', {}, h('td', { class: 'small' }, l.phase === 'mo_dau' ? (det.method === 'A' ? 'Ngày chốt' : 'Đầu kỳ') : 'Đối chiếu ngày chốt'), h('td', { class: 'wrap' }, l.label), h('td', { class: 'num f-auto' }, nf(l.system_qty) + ' ' + (l.unit || '')),
+            h('td', {}, ci, h('label', { class: 'small', style: 'display:flex;gap:4px;align-items:center;margin-top:2px' }, mk, 'Đã kiểm đếm, khớp')), h('td', {}, st),
             h('td', { class: 'num ' + (l.need_explain ? 'f-warn' : 'f-auto') }, l.diff == null ? '—' : nf(l.diff)), h('td', {}, ei), h('td', { class: 'num ' + (l.after_now == null ? '' : l.match_after ? 'f-done' : 'f-warn') }, l.after_now == null ? '—' : nf(l.after_now))); }))));
     }).filter(Boolean);
-    const save = inputs.length ? btn('Lưu số thực tế và giải trình', async (e) => { if (await tx(e.currentTarget, `/api/conversion/${det.id}/lines`, { lines: inputs.map(x => ({ id: x.id, counted_qty: x.ci.value, explanation: x.ei.value })) }, 'Đã lưu')) render(); }, true) : null;
+    const save = inputs.length ? btn('Lưu số thực tế và giải trình', async (e) => { if (await tx(e.currentTarget, `/api/conversion/${det.id}/lines`, { lines: inputs.map(x => ({ id: x.id, matched: x.mk.checked, counted_qty: x.mk.checked ? null : x.ci.value, explanation: x.ei.value })) }, 'Đã lưu')) render(); }, true) : null;
     linesZone = zone(edit ? 'do' : 'watch', `${det.code} · phương án ${det.method} · ngày chốt ${dmy(det.cutoff_date)}${det.opening_date ? ' · đầu kỳ ' + dmy(det.opening_date) : ''} · ${det.status_label}`,
-      [h('p', { class: 'muted small' }, 'Báo cáo đối chiếu trước / sau: cột "Số ERP (trước)" là số phần mềm tại ngày; "Số ERP sau áp dụng" phải bằng số thực tế đã duyệt. Tồn kho vật tư xử lý qua phiếu kiểm kê chuyển đổi (04 → Lô vật tư theo trạng thái).'), save, ...groups, save, colorLegend()]);
+      [h('p', { class: 'muted small' }, 'Ô số thực tế để trống = CHƯA KIỂM KÊ (khác số 0). Nhập số thực tế — kể cả 0 — hoặc đánh dấu "Đã kiểm đếm, khớp". Còn dòng chưa kiểm kê thì không gửi duyệt được. Cột "Số ERP (trước)" là số phần mềm tại ngày; "Số ERP sau áp dụng" phải bằng số thực tế đã duyệt. Tồn kho vật tư có chênh lệch: xử lý qua phiếu kiểm kê chuyển đổi (04 → Lô vật tư theo trạng thái).'), save, ...groups, save, colorLegend()]);
   }
   put(root, h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Chuyển đổi dữ liệu tại ngày chốt')), missionBar(d.mission), d.param_cutoff ? h('p', { class: 'small' }, 'Thông số ngày chốt chuyển đổi đang hiệu lực (giữ vật tư chưa xác nhận chất lượng): ' + dmy(d.param_cutoff)) : null),
     zone('todo', 'Việc cần tôi xử lý', todo.length ? todo : emptyTodo(), { count: todo.length }), create, linesZone,
