@@ -5,13 +5,13 @@
 
 const LEVEL = { kho: ['Quản lý kho', 'xanh_la'], quan_ly: ['Quản lý nhóm sản xuất trục, thẻo', 'vang'], ql_phao: ['Quản lý sản xuất phao', 'vang'], nhan_vien: ['Nhân viên sản xuất', 'xanh_duong'], khac: ['Người khác đang giữ', 'xam'] };
 const CUS_KIND = { cap_phat: 'Cấp cho nhân viên (BM-02)', tra_ql: 'Trả quản lý nhóm', dieu_chuyen: 'Điều chuyển', thu_hoi: 'Thu hồi', kho_giao: 'Kho giao (BM-01A)', tra_kho: 'Trả về kho' };
-const CUS_ST = { cho_giao_xac_nhan: ['Chờ người giao xác nhận', 'lot-wait'], cho_nhan: ['Chờ ký nhận', 'lot-wait'], da_nhan: ['Đã nhận đủ', 'lot-ok'], nhan_thieu: ['Có chênh lệch', 'lot-hold'], tu_choi: ['Bị từ chối', 'lot-hold'], huy: ['Đã hủy', 'lot-off'] };
+const CUS_ST = { cho_giao_xac_nhan: ['Chờ người giao xác nhận', 'lot-wait'], cho_nhan: ['Chờ ký nhận', 'lot-wait'], da_nhan: ['Đã nhận đủ', 'lot-ok'], nhan_thieu: ['Có chênh lệch', 'lot-hold'], tu_choi: ['Bị từ chối', 'lot-hold'], huy: ['Đã hủy', 'lot-off'], cho_duyet_thu_hoi: ['Chờ duyệt biên bản thu hồi (vắng mặt)', 'lot-wait'] };
 const personIco = (lv) => { const c = DOSSIER_COLOR[(LEVEL[lv] || LEVEL.khac)[1]]; return h('span', { class: 'role-ico', style: `background:${c}`, 'aria-hidden': 'true' }, '👤'); };
 const isMgrUI = () => canDo('accept') || canDo('check');
 
 // ---------------- 04 → Vật tư theo người giữ ----------------
 async function pageHolders(root) {
-  const [d, recons] = await Promise.all([api('/api/custody/holdings'), api('/api/custody/recons').catch(() => [])]);
+  const [d, recons, absences] = await Promise.all([api('/api/custody/holdings'), api('/api/custody/recons').catch(() => []), api('/api/custody/absences').catch(() => [])]);
   const own = state.me.role === 'nhan_vien';
   const groups = Object.keys(LEVEL).map(lv => [lv, d.people.filter(p => p.level === lv)]).filter(([, l]) => l.length);
   const card = (p) => h('button', { type: 'button', class: 'holder', onclick: () => personPanel(p.user_id), style: `border-left:5px solid ${DOSSIER_COLOR[(LEVEL[p.level] || LEVEL.khac)[1]]}` },
@@ -33,11 +33,32 @@ async function pageHolders(root) {
     d.transit.length ? section('Đang bàn giao, chưa ký nhận', ['Phiếu', 'Loại', 'Lệnh', 'Vật tư', 'Số lượng', 'Người giao → người nhận', 'Từ lúc'], d.transit.map(t => [t.code, CUS_KIND[t.kind] || t.kind, t.order_code || '—', t.material_code, nf(t.qty), `${t.from_name || '—'} → ${t.to_name || '—'}`, dmy((t.at || '').slice(0, 10))])) : null,
     d.diffs.length ? section('Chênh lệch giao nhận chưa xử lý', ['Phiếu', 'Lệnh', 'Vật tư', 'Chênh lệch', 'Người giao → người nhận', ''], d.diffs.map(t => [t.code, t.order_code || '—', t.material_code, `${t.qty > 0 ? 'Thiếu' : 'Thừa'} ${nf(Math.abs(t.qty))} ${t.unit}`, `${t.from_name} → ${t.to_name}`,
       t.can_resolve ? btn('Xử lý chênh lệch', () => resolvePanel(t), true) : t.source === 'stock_move' ? h('span', { class: 'muted small' }, 'Kho xử lý ở 02 → Yêu cầu cấp vật tư') : ''])) : null,
+    absenceSection(absences, d.people, own),
     pendRecon.length || own ? section('Đối chiếu vật tư cuối ngày (BM-05)', ['Mã', 'Ngày', 'Người đối chiếu', 'Chênh lệch chưa rõ', 'Trạng thái', ''], recons.slice(0, 30).map(r => [r.code, dmy(r.work_date), r.user_name, r.unresolved ? h('b', { style: 'color:#B42318' }, nf(r.unresolved)) : '0',
       { cho_ql_xac_nhan: 'Chờ quản lý xác nhận', da_xac_nhan: r.unresolved && !r.resolved_by ? 'Đã xác nhận · chênh lệch chưa xử lý' : 'Đã xác nhận', tra_lai: 'Bị trả lại' }[r.status],
       h('div', { class: 'actions' }, btn('Xem', () => reconView(r)), r.can_confirm ? btn('Xác nhận', async (e) => { if (await tx(e.currentTarget, `/api/custody/recons/${r.id}/confirm`, {}, 'Đã xác nhận đối chiếu')) render(); }, true) : null,
         r.can_confirm ? btn('Trả lại', async (e) => { const note = prompt('Lý do trả lại:'); if (note && await tx(e.currentTarget, `/api/custody/recons/${r.id}/confirm`, { decision: 'tra_lai', note }, 'Đã trả lại')) render(); }) : null,
         r.can_resolve ? btn('Xử lý chênh lệch', async (e) => { const note = prompt('Kết quả xác minh (không tự trừ tiền công):'); if (note && await tx(e.currentTarget, `/api/custody/recons/${r.id}/resolve`, { note }, 'Đã ghi nhận')) render(); }) : null)])) : null);
+}
+
+// Nghỉ làm còn giữ vật tư: số dư chuyển tiếp, đối chiếu khi trở lại (V2.12.4 mục 1.4)
+function absenceSection(list, people, own) {
+  const open = list.filter(a => !a.returned_at && a.status === 'hieu_luc');
+  const add = () => openPanel('Ghi nhận nhân viên nghỉ làm', async (body, close) => {
+    const ppl = await api('/api/people');
+    const f = h('form', { class: 'form-grid' }, field('Nhân viên', select('user_id', ppl.filter(p => p.id !== state.me.user.id).map(p => [p.id, p.full_name]))), fieldH('Từ ngày *', h('input', { name: 'from_date', type: 'date', required: true, value: new Date().toISOString().slice(0, 10) })),
+      fieldH('Đến ngày (dự kiến)', h('input', { name: 'to_date', type: 'date' })), fieldH('Lý do *', h('input', { name: 'reason', required: true })),
+      h('p', { class: 'muted small', style: 'grid-column:1/-1' }, 'Vật tư nhân viên đang giữ được theo dõi là số dư chuyển tiếp — không nhắc đối chiếu hằng ngày trong thời gian nghỉ. Khi trở lại làm hoặc khi thu hồi phải đối chiếu.'),
+      h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Ghi nhận')));
+    f.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(f.querySelector('button[type=submit]'), '/api/custody/absences', Object.fromEntries(new FormData(f)), 'Đã ghi nhận nghỉ làm')) { close(); render(); } });
+    put(body, f);
+  });
+  if (own && !open.length) return null;
+  return h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Nhân viên nghỉ làm — số dư vật tư chuyển tiếp'), !own && isMgrUI() && state.me.role !== 'qc' ? btn('+ Ghi nhận nghỉ làm', add) : null),
+    open.length ? h('div', { class: 'scroll' }, h('table', { class: 'mini cards' }, h('thead', {}, h('tr', {}, ['Nhân viên', 'Từ ngày', 'Đến ngày', 'Lý do', 'Đang giữ (chuyển tiếp)', ''].map(x => h('th', {}, x)))),
+      h('tbody', {}, open.map(a => h('tr', {}, h('td', {}, a.user_name), h('td', {}, dmy(a.from_date)), h('td', {}, a.to_date ? dmy(a.to_date) : '—'), h('td', {}, a.reason), h('td', { class: 'num' }, nf(a.holding)),
+        h('td', {}, a.can_return ? btn('Đã trở lại làm', async (e) => { const r = await tx(e.currentTarget, `/api/custody/absences/${a.id}/return`, {}, (x) => 'Đã ghi nhận trở lại — ' + (x.must && x.must.required ? 'cần đối chiếu vật tư hôm nay' : 'không bắt buộc đối chiếu')); if (r) render(); }, true) : null))))))
+      : h('p', { class: 'muted small' }, 'Không có nhân viên đang nghỉ làm còn giữ vật tư.'));
 }
 
 const resolvePanel = (t) => openPanel('Xử lý chênh lệch · ' + t.code, (body, close) => {
@@ -72,12 +93,13 @@ const personPanel = (uid, q = {}) => openPanel('Hồ sơ vật tư theo người
 const reconPanel = () => openPanel('Đối chiếu vật tư cuối ngày (BM-05)', async (body, close) => {
   const d = await api('/api/custody/recon-form');
   if (d.exists) return put(body, h('p', {}, `Hôm nay bạn đã đối chiếu (${d.exists.code}).`));
-  if (!d.lines.length) return put(body, h('p', { class: 'empty' }, 'Bạn không giữ vật tư nào.'));
+  if (!d.lines.length) return put(body, h('p', { class: 'empty' }, `Bạn không giữ vật tư nào. ${d.must ? d.must.reason + (d.must.required ? ' — vẫn phải đối chiếu.' : ' — hôm nay không bắt buộc đối chiếu.') : ''}`));
   const num = (v) => h('input', { type: 'number', min: 0, step: 'any', style: 'width:90px', value: v ?? '' });
   const rows = d.lines.map(l => ({ l, c: num(l.book_qty), w: num(0), df: num(0), s: num(0), o: num(0), ex: h('input', { style: 'width:160px', placeholder: 'giải trình' }) }));
+  const mustNote = d.must ? h('p', { class: d.must.required ? 'warn' : 'muted small' }, (d.must.required ? 'Bắt buộc đối chiếu hôm nay: ' : 'Không bắt buộc: ') + d.must.reason) : null;
   const f = h('form', {}, h('div', { class: 'scroll' }, h('table', { class: 'mini' }, h('thead', {}, h('tr', {}, ['Lệnh', 'Vật tư', 'Theo sổ', 'Đếm thực tế', 'Trong hàng dở', 'Trong hàng lỗi', 'Mẫu thử', 'Khác', 'Giải trình'].map(x => h('th', { scope: 'col' }, x)))),
     h('tbody', {}, rows.map(r => h('tr', {}, h('td', {}, r.l.order_code), h('td', {}, `${r.l.code} · ${r.l.name}`), h('td', { class: 'num' }, `${nf(r.l.book_qty)} ${r.l.unit}`), h('td', {}, r.c), h('td', {}, r.w), h('td', {}, r.df), h('td', {}, r.s), h('td', {}, r.o), h('td', {}, r.ex)))))),
-    h('p', { class: 'muted small' }, 'Không bắt buộc trả hết vật tư cuối ngày — số còn giữ chuyển sang ngày sau. Chênh lệch chưa rõ nguyên nhân chỉ được ghi nhận để xác minh, không tự trừ tiền công.'),
+    mustNote, h('p', { class: 'muted small' }, 'Không bắt buộc trả hết vật tư cuối ngày — số còn giữ chuyển sang ngày sau. Chênh lệch chưa rõ nguyên nhân chỉ được ghi nhận để xác minh, không tự trừ tiền công.'),
     h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'submit' }, 'Gửi đối chiếu cho quản lý')));
   f.addEventListener('submit', async (e) => { e.preventDefault();
     const lines = rows.map(r => ({ order_id: r.l.order_id, material_id: r.l.material_id, counted_qty: r.c.value, in_wip: r.w.value, in_defect: r.df.value, in_sample: r.s.value, other: r.o.value, explain: r.ex.value }));
@@ -102,6 +124,8 @@ async function custodySection() {
   });
   const act = (x) => h('div', { class: 'actions' }, x.can_receive ? btn('Ký nhận', recv(x), true) : null,
     x.can_give ? btn('Xác nhận giao', async (e) => { if (await tx(e.currentTarget, `/api/custody/docs/${x.id}/give`, {}, 'Đã xác nhận giao — chờ người nhận ký')) render(); }, true) : null,
+    x.status === 'cho_duyet_thu_hoi' && x.created_by !== state.me.user.id && (canDo('approve')) ? btn('Duyệt biên bản thu hồi', async (e) => { const note = prompt(`Biên bản: ${x.condition_note || ''}\nNgười chứng kiến: ${x.witness || ''}\nGhi chú duyệt:`, 'Đã xem biên bản và bằng chứng'); if (note != null && await tx(e.currentTarget, `/api/custody/docs/${x.id}/approve-recall`, { note }, 'Đã duyệt — vật tư chuyển về quản lý nhóm')) render(); }, true) : null,
+    x.status === 'cho_duyet_thu_hoi' && x.created_by !== state.me.user.id && (canDo('approve')) ? btn('Không duyệt', async (e) => { const note = prompt('Lý do không duyệt:'); if (note && await tx(e.currentTarget, `/api/custody/docs/${x.id}/approve-recall`, { decision: 'tu_choi', note }, 'Đã ghi nhận')) render(); }) : null,
     x.can_cancel ? btn('Hủy', async (e) => { const reason = prompt('Lý do hủy phiếu ' + x.code + ':'); if (reason && await tx(e.currentTarget, `/api/custody/docs/${x.id}/cancel`, { reason }, 'Đã hủy (phiếu giữ lịch sử)')) render(); }) : null);
   const mgr = isMgrUI() && state.me.role !== 'nhan_vien';
   return h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Giao nhận vật tư nội bộ: quản lý nhóm ↔ nhân viên'),
@@ -116,7 +140,8 @@ async function custodySection() {
 
 // Lập phiếu: cap_phat (BM-02) / tra_ql / dieu_chuyen / thu_hoi
 const custodyForm = (kind, pre = {}) => openPanel({ cap_phat: 'Cấp vật tư cho nhân viên (BM-02)', tra_ql: 'Trả vật tư cho quản lý nhóm', dieu_chuyen: 'Điều chuyển vật tư giữa hai nhân viên', thu_hoi: 'Thu hồi vật tư' }[kind], async (body, close) => {
-  const [hold, people] = await Promise.all([api('/api/custody/holdings'), api('/api/people').catch(() => [])]);
+  const [hold, people, wit] = await Promise.all([api('/api/custody/holdings'), api('/api/people').catch(() => []), kind === 'thu_hoi' ? api('/api/custody/witnesses').catch(() => []) : []]);
+  const absent = h('input', { type: 'checkbox', name: 'absent', value: '1' }), evid = h('input', { placeholder: 'https://… ảnh kiểm đếm / biên bản ký' });
   const myLines = (await api(`/api/custody/person/${pre.from_user || state.me.user.id}`)).lines.filter(l => l.balance > 0);
   const orders = [...new Map((kind === 'cap_phat' || kind === 'tra_ql' ? myLines : myLines.length ? myLines : []).map(l => [l.order_id, l.order_code])).entries()];
   const oSel = select('order_id', orders.length ? orders : [['', '— Không có lệnh nào đang giữ vật tư —']]);
@@ -156,13 +181,17 @@ const custodyForm = (kind, pre = {}) => openPanel({ cap_phat: 'Cấp vật tư c
     kind === 'cap_phat' ? fieldH('Chỉ tiêu (bộ)', sets, 'Giao theo hộp: nhập số hộp, phần mềm đổi ra bộ.') : null, kind === 'cap_phat' ? field('Hoặc số hộp', boxes) : null,
     kind === 'cap_phat' ? field('Thời hạn hoàn thành', h('input', { name: 'due_date', type: 'date' })) : null, info, tBox,
     fieldH(kind === 'cap_phat' ? 'Lý do (khi cấp dư / bổ sung / vượt định mức)' : 'Lý do *', h('input', { name: 'reason' })),
-    kind === 'thu_hoi' ? fieldH('Người chứng kiến (khi người giao đã nghỉ việc)', h('input', { name: 'witness' })) : null,
+    kind === 'thu_hoi' ? fieldH('Người chứng kiến độc lập *', select('witness_id', wit.map(w => [w.id, `${w.full_name} · ${w.role_label}`])), 'Quản lý kho hoặc kế toán được phân công — khác quản lý nhóm và nhân viên.') : null,
+    kind === 'thu_hoi' ? h('label', { style: 'display:flex;gap:6px;align-items:center' }, absent, 'Nhân viên vắng mặt (lập biên bản, trình duyệt)') : null,
+    kind === 'thu_hoi' ? fieldH('Tình trạng vật tư khi kiểm đếm (bắt buộc khi vắng mặt)', h('input', { name: 'condition_note' })) : null,
+    kind === 'thu_hoi' ? fieldH('Bằng chứng đính kèm (bắt buộc khi vắng mặt)', evid) : null,
+    kind === 'thu_hoi' ? h('p', { class: 'muted small', style: 'grid-column:1/-1' }, 'Nhân viên có mặt: nhân viên tự xác nhận bàn giao. Vắng mặt: giám đốc / người được ủy quyền duyệt biên bản. Không xác nhận thay nhân viên, không khấu trừ lương.') : null,
     fieldH('Số phiếu giấy (nếu có)', h('input', { name: 'paper_no' }), 'Chống nhập trùng phiếu giấy.'),
     h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Lập phiếu')));
   f.addEventListener('submit', async (e) => { e.preventDefault();
-    const v = Object.fromEntries(new FormData(f)); v.kind = kind;
+    const v = Object.fromEntries(new FormData(f)); v.kind = kind; if (kind === 'thu_hoi') { v.absent = absent.checked; if (evid.value.trim()) v.attachments = [{ kind: 'hinh_anh', title: 'Bằng chứng kiểm đếm thu hồi', url: evid.value.trim() }]; }
     v.lines = rows.filter(r => Number(r.q.value) > 0).map(r => ({ material_id: r.l.material_id, qty: Number(r.q.value), purpose: kind === 'cap_phat' ? r.p.value : 'dinh_muc', norm_qty: kind === 'cap_phat' ? r.l.norm_qty : null, lot_no: r.lot.value }));
-    if (await tx(f.querySelector('button[type=submit]'), '/api/custody/docs', v, (r) => `Đã lập ${r.code} — ${r.status === 'cho_nhan' ? 'chờ người nhận ký' : 'chờ người giao xác nhận'}`)) { close(); render(); } });
+    if (await tx(f.querySelector('button[type=submit]'), '/api/custody/docs', v, (r) => `Đã lập ${r.code} — ${r.status === 'cho_nhan' ? 'chờ người nhận ký' : r.status === 'cho_duyet_thu_hoi' ? 'chờ duyệt biên bản thu hồi' : 'chờ người giao xác nhận'}`)) { close(); render(); } });
   put(body, f); if (kind === 'dieu_chuyen' || kind === 'thu_hoi') refreshOrders(); else load();
 });
 const returnStockForm = () => openPanel('Quản lý nhóm trả vật tư về kho', async (body, close) => {

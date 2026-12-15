@@ -196,8 +196,9 @@ const bm01View = (id) => openPanel('Phiếu BM-01', async (body) => {
 });
 
 // ---------------- 05 → Tiêu chuẩn kiểm tra vật tư ----------------
-async function pageIqcStandards(root) {
-  const [rows, m] = await Promise.all([api('/api/iqc/standards'), api('/api/iqc/meta')]);
+async function pageIqcStandards(root, opts = {}) {
+  const [all, m] = await Promise.all([api('/api/iqc/standards?category=dau_vao'), api('/api/iqc/meta')]);
+  const rows = all.filter(s => (s.category || 'dau_vao') === 'dau_vao');
   const ST = { cho_duyet: ['Chờ duyệt', 'lot-wait'], da_duyet: ['Đang áp dụng', 'lot-ok'], ngung: ['Phiên bản cũ', 'lot-off'], tu_choi: ['Không duyệt', 'lot-hold'] };
   const form = () => openPanel('Lập tiêu chuẩn / phiên bản mới', (body, close) => {
     const scope = select('scope', [['nhom', 'Theo nhóm vật tư'], ['vat_tu', 'Riêng một mã vật tư']]);
@@ -221,9 +222,9 @@ async function pageIqcStandards(root) {
       if (await tx(f.querySelector('button[type=submit]'), '/api/iqc/standards', { ...v, criteria }, (r) => `Đã lập ${r.code} phiên bản ${r.version} — chờ duyệt`)) { close(); render(); } });
     put(body, h('p', { class: 'muted small' }, 'Tiêu chuẩn mới hoặc phiên bản mới phải được người khác phê duyệt mới áp dụng. Phiên bản cũ giữ lại làm lịch sử.'), f);
   });
-  put(root, h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Tiêu chuẩn kiểm tra vật tư đầu vào'), m.perms.standard ? btn('+ Lập tiêu chuẩn / phiên bản mới', form, true) : h('span', { class: 'muted small' }, 'Theo nhóm vật tư hoặc từng mã; không bắt buộc mọi vật tư dùng chung một bộ tiêu chí.'))),
+  put(root, opts.tabs || null, h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Tiêu chuẩn kiểm tra vật tư đầu vào'), m.perms.standard ? btn('+ Lập tiêu chuẩn / phiên bản mới', form, true) : h('span', { class: 'muted small' }, 'Theo nhóm vật tư hoặc từng mã; không bắt buộc mọi vật tư dùng chung một bộ tiêu chí.'))),
     rows.map(s => h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, `${s.code} v${s.version} · ${s.name}`), h('span', {}, h('span', { class: 'pill ' + ST[s.status][1] }, ST[s.status][0]), ' ',
-      s.can_decide ? btn('Duyệt', async (e) => { if (await tx(e.currentTarget, `/api/iqc/standards/${s.id}/decide`, {}, 'Đã duyệt — áp dụng cho phiếu mới')) render(); }, true) : null,
+      s.can_decide ? btn('Ban hành', async (e) => { if (await tx(e.currentTarget, `/api/iqc/standards/${s.id}/decide`, {}, 'Đã ban hành — áp dụng cho phiếu mới')) render(); }, true) : null,
       s.can_decide ? btn('Không duyệt', async (e) => { const reason = prompt('Lý do không duyệt:'); if (reason && await tx(e.currentTarget, `/api/iqc/standards/${s.id}/decide`, { decision: 'tu_choi', reason }, 'Đã ghi nhận')) render(); }) : null)),
       h('p', { class: 'muted small' }, `Áp dụng: ${s.material || 'nhóm ' + s.group_name} · Lấy mẫu: ${s.sample_rule || '—'}${s.sample_size ? ' (tối thiểu ' + s.sample_size + ')' : ''} · Hiệu lực kết quả: ${s.valid_days ? s.valid_days + ' ngày' : 'không hết hạn'} · Lập: ${s.created_by_name}${s.approved_by_name ? ' · Duyệt: ' + s.approved_by_name : ''}${s.note ? ' · ' + s.note : ''}`),
       h('div', { class: 'scroll' }, h('table', { class: 'mini cards' }, h('thead', {}, h('tr', {}, ['Tiêu chí', 'Phương pháp', 'Giới hạn'].map(x => h('th', { scope: 'col' }, x)))),

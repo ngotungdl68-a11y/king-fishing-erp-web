@@ -114,7 +114,8 @@ const MENU = [
     ['Vật tư theo người giữ', 'kho-nguoi-giu', 'Ai đang giữ, bao nhiêu, đã dùng, còn lại; đối chiếu cuối ngày']] },
   { label: '05. Chất lượng & Hao hụt', desc: 'Kiểm tra vật tư đầu vào, tiêu chuẩn, thông số kiểm soát', icon: I.shield, subs: [
     ['Kiểm tra vật tư đầu vào (BM-01)', 'qc-dau-vao', 'Phiếu kiểm tra theo lô, phê duyệt, in phiếu'],
-    ['Tiêu chuẩn kiểm tra vật tư', 'qc-tieu-chuan', 'Tiêu chí theo nhóm / mã vật tư, có phiên bản'],
+    ['Kiểm tra thành phẩm (BM-03)', 'qc-thanh-pham', 'Chờ kiểm, đạt, chờ sửa, kiểm lại, đóng gói, đủ điều kiện nhập kho; tỷ lệ lỗi'],
+    ['Tiêu chuẩn chất lượng', 'qc-tieu-chuan', 'Đầu vào · thành phẩm · đóng gói; phiên bản, giám đốc ban hành'],
     ['Thông số kiểm soát', 'qc-thong-so', 'Ngưỡng lỗi, số ngày cảnh báo — giám đốc duyệt']] },
   { label: '06. Kỹ thuật & Máy móc', desc: 'Quy trình, SOP và bảo trì máy móc', icon: I.gear, route: 'may-moc' },
   // V2.9: hướng dẫn sử dụng, thông báo thay đổi, tài liệu đào tạo
@@ -331,12 +332,20 @@ async function pageDocs(root) {
 }
 
 // ---------- Trang: Ủy quyền ----------
+// V2.12.4: thêm phạm vi thẩm quyền chất lượng (ban hành tiêu chuẩn, ngoại lệ, tiêu hủy, thu hồi vắng mặt) — hạn mức tính theo số lượng
+const DELEG_SCOPES = { xuat_vat_tu: 'Phê duyệt xuất vật tư', ban_hanh_tieu_chuan: 'Ban hành tiêu chuẩn chất lượng', ngoai_le_chat_luong: 'Ngoại lệ chất lượng / hủy, điều chỉnh phiếu kiểm',
+  tieu_huy: 'Tiêu hủy, loại bỏ hàng và vật tư không đạt', thu_hoi_vang_mat: 'Duyệt biên bản thu hồi vật tư vắng mặt' };
+const isQualityScope = (t) => t && t !== 'xuat_vat_tu';
 async function pageDelegations(root) {
-  const rows = await api('/api/delegations');
+  const [rows, people] = await Promise.all([api('/api/delegations'), api('/api/people')]);
+  const lim = h('input', { name: 'approval_limit', type: 'number', min: 0, required: true, value: 0 });
+  const limLabel = h('span', {}, 'Hạn mức (₫)');
+  const scope = h('select', { name: 'doc_type' }, Object.entries(DELEG_SCOPES).map(([v, t]) => h('option', { value: v }, t)));
+  scope.addEventListener('change', () => { limLabel.textContent = isQualityScope(scope.value) ? 'Hạn mức số lượng mỗi lần (0 = không giới hạn)' : 'Hạn mức (₫)'; });
   const f = h('form', { class: 'form-grid' },
-    h('label', {}, 'ID người được ủy quyền', h('input', { name: 'to_user', type: 'number', required: true })),
-    h('label', {}, 'Phạm vi nghiệp vụ', h('select', { name: 'doc_type' }, h('option', { value: 'xuat_vat_tu' }, 'Phê duyệt xuất vật tư'))),
-    h('label', {}, 'Hạn mức (₫)', h('input', { name: 'approval_limit', type: 'number', min: 0, required: true })),
+    h('label', {}, 'Người được ủy quyền', h('select', { name: 'to_user', required: true }, h('option', { value: '' }, '— chọn —'), people.filter(p => p.id !== state.me.user.id).map(p => h('option', { value: p.id }, p.full_name)))),
+    h('label', {}, 'Phạm vi nghiệp vụ', scope),
+    h('label', {}, limLabel, lim),
     h('label', {}, 'Bắt đầu', h('input', { name: 'starts_at', type: 'datetime-local', required: true })),
     h('label', {}, 'Kết thúc', h('input', { name: 'ends_at', type: 'datetime-local', required: true })),
     h('label', {}, 'Lý do', h('input', { name: 'reason', required: true })),
@@ -348,12 +357,14 @@ async function pageDelegations(root) {
   });
   const d = (s) => new Date(s).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' });
   root.replaceChildren(
-    h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Tạo ủy quyền'), h('span', { class: 'muted small' }, 'Không vượt quyền của bạn · không dùng để tự duyệt · tự hết hiệu lực khi hết hạn')), f),
+    h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Tạo ủy quyền'), h('span', { class: 'muted small' }, 'Không vượt quyền của bạn · không dùng để tự duyệt · tự hết hiệu lực khi hết hạn · thẩm quyền chất lượng chỉ giám đốc ủy quyền')), f),
     h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Danh sách ủy quyền')),
       h('div', { class: 'scroll' }, h('table', { class: 'cards' },
         h('thead', {}, h('tr', {}, ['Mã', 'Người ủy quyền', 'Người được ủy quyền', 'Phạm vi', 'Hạn mức', 'Thời gian', 'Lý do', 'Trạng thái'].map(x => h('th', { scope: 'col' }, x)))),
         h('tbody', {}, rows.map(r => h('tr', {}, h('td', { 'data-label': 'Mã' }, h('strong', {}, r.code)), h('td', { 'data-label': 'Người ủy quyền' }, r.from_name), h('td', { 'data-label': 'Người được ủy quyền' }, r.to_name),
-          h('td', { 'data-label': 'Phạm vi' }, r.doc_type), h('td', { class: 'num', 'data-label': 'Hạn mức' }, fmtMoney(r.approval_limit)), h('td', { 'data-label': 'Thời gian' }, d(r.starts_at) + ' – ' + d(r.ends_at)),
+          h('td', { 'data-label': 'Phạm vi' }, DELEG_SCOPES[r.doc_type] || r.doc_type),
+          h('td', { class: 'num', 'data-label': 'Hạn mức' }, isQualityScope(r.doc_type) ? (r.approval_limit ? nf(r.approval_limit) + ' /lần' : 'Không giới hạn số lượng') : fmtMoney(r.approval_limit)),
+          h('td', { 'data-label': 'Thời gian' }, d(r.starts_at) + ' – ' + d(r.ends_at)),
           h('td', { 'data-label': 'Lý do' }, r.reason), h('td', { 'data-label': 'Trạng thái' }, h('span', { class: 'pill ' + (r.status === 'hieu_luc' ? 'ok' : 'off') }, STATUS[r.status])))))))));
 }
 
@@ -408,7 +419,7 @@ function pageSoon(root, title) {
   root.replaceChildren(h('section', { class: 'card' }, h('p', { class: 'empty' }, `Phân hệ “${title}” sẽ triển khai sau khi bộ khung giao diện, phân quyền và logic kiểm soát dùng chung đạt kiểm thử (Quy chuẩn V2.1, mục 13).`)));
 }
 
-const PAGES = { 'kho-lo': pageLots, 'kho-nguoi-giu': pageHolders, 'kho-giao-nhan': pageHandover, 'qc-dau-vao': pageIqc, 'qc-tieu-chuan': pageIqcStandards, 'qc-thong-so': pageControlParams, 'ke-hoach': pagePlans, 'lenh-sx': pageOrders, 'lich-sx': pageSchedule, 'cap-vat-tu': pageMatRequests, 'phan-cong': pageAssign, 'bao-cao-sl': pageReports2, 'bao-loi': pageReports2, 'nhap-tp': pageFgReceipts, 'ban-thanh-pham': pageWip, 'tien-do': pageProgress, 'thong-ke': pageStats, 'san-pham': pageProducts, 'phe-duyet': pageApprovalsAll, 'kho': pageStock, 'danh-muc': pageCatalog, 'tai-khoan': pageUsers, 'doi-mat-khau': pagePassword, 'canh-bao': pageAlerts, 'uy-quyen': pageDelegations, 'nhat-ky': pageAudit, 'giao-viec': pageTasks, 'san-luong': pageLabor, 'ky-ke-toan': pageLockPeriods, 'dieu-hanh': pageDashboard,
+const PAGES = { 'kho-lo': pageLots, 'kho-nguoi-giu': pageHolders, 'kho-giao-nhan': pageHandover, 'qc-dau-vao': pageIqc, 'qc-thanh-pham': pageFgQc, 'qc-tieu-chuan': pageQualityStandards, 'qc-thong-so': pageControlParams, 'ke-hoach': pagePlans, 'lenh-sx': pageOrders, 'lich-sx': pageSchedule, 'cap-vat-tu': pageMatRequests, 'phan-cong': pageAssign, 'bao-cao-sl': pageReports2, 'bao-loi': pageReports2, 'nhap-tp': pageFgReceipts, 'ban-thanh-pham': pageWip, 'tien-do': pageProgress, 'thong-ke': pageStats, 'san-pham': pageProducts, 'phe-duyet': pageApprovalsAll, 'kho': pageStock, 'danh-muc': pageCatalog, 'tai-khoan': pageUsers, 'doi-mat-khau': pagePassword, 'canh-bao': pageAlerts, 'uy-quyen': pageDelegations, 'nhat-ky': pageAudit, 'giao-viec': pageTasks, 'san-luong': pageLabor, 'ky-ke-toan': pageLockPeriods, 'dieu-hanh': pageDashboard,
   // V2.8
   'dm-nvl': pageNvl, 'dm-btp': pageBtp, 'dm-tp': pageFinished, 'dm-quy-cach': pagePackSpecsAll, 'dm-quy-chuan': pageStandards, 'dm-spm': pageNpd,
   'dt-ncc': pageSuppliers, 'dt-kh': pageCustomers, 'dt-thuong-hieu': pageBrands, 'dt-de-nghi-mua': pagePurchaseRequests, 'dt-don-mua': pagePurchaseOrders, 'dt-giao-hang': pageDeliveries, 'dt-cong-no': pageDebtsAll,

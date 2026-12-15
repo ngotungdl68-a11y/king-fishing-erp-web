@@ -82,7 +82,7 @@ async function wipPhasesCards() {
       canDo('create') ? h('button', { class: 'btn primary', type: 'button', onclick: () => packingPanel(o.id) }, 'Đóng hộp') : ''])) : null,
     packs.length ? section('Phiếu đóng hộp', ['Phiếu', 'Lệnh', 'Quy cách', 'Hộp', 'Bộ lẻ', 'Tổng bộ', 'Nguồn (người thực hiện)', 'Người đóng', 'Trạng thái', ''], packs.slice(0, 30).map(k => [k.code, k.order_code, k.spec_name, nf(k.boxes_full),
       k.partial_sets ? h('span', { title: k.partial_reason || '' }, nf(k.partial_sets)) : '—', nf(k.sets_total), h('span', { class: 'small' }, k.sources.map(s => `${s.performer_name || '—'}: ${nf(s.qty)}`).join(' · ') || '—'), k.packer_name,
-      h('span', {}, k.status_label, k.packaging_flag ? h('span', { class: 'risk nguy_co', title: k.packaging_note || '' }, 'Lệch bao bì') : null),
+      h('span', {}, k.status_label, k.packaging_flag ? h('span', { class: 'risk nguy_co', title: k.packaging_note || '' }, 'Lệch bao bì') : null, k.pack_qc && k.status === 'cho_nhap' ? h('div', { class: 'small' }, h('a', { href: '#/qc-thanh-pham', onclick: () => { qf.view = 'board'; qf.bucket = k.pack_qc === 'dat' ? 'du_dk_nhap_kho' : 'cho_kiem_dong_goi'; } }, ({ cho_kiem: 'Chờ kiểm tra đóng gói', khong_dat: 'Đóng gói không đạt — sửa bao bì', cho_kiem_lai: 'Chờ kiểm lại đóng gói', dat: 'Đóng gói đạt' })[k.pack_qc])) : null),
       k.status === 'cho_nhap' && canDo('accept') ? h('button', { class: 'btn', type: 'button', onclick: cancel(k) }, 'Hủy') : ''])) : null
   ];
 }

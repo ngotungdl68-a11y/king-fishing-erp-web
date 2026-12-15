@@ -374,7 +374,7 @@ function orderPanel(id) {
   });
 }
 const REQ_STATUS = { cho_kho: 'Chờ kho giao', dang_ban_giao: 'Đang bàn giao', da_nhan_du: 'Đã nhận đủ', nhan_thieu: 'Nhận thiếu', nhan_mot_phan: 'Nhận một phần', tu_choi: 'Từ chối', huy: 'Hủy' };
-const REP_STATUS = { cho_ql_nhan: 'Chờ quản lý nhận bàn giao (BM-09)', cho_nghiem_thu: 'Chờ QC/nghiệm thu', da_nghiem_thu: 'Đã nghiệm thu', tra_lai: 'Trả lại' };
+const REP_STATUS = { cho_ql_nhan: 'Chờ quản lý nhận bàn giao (BM-09)', cho_nghiem_thu: 'Chờ QC/nghiệm thu', dang_kiem: 'Đang kiểm tra (BM-03 từng phần)', da_nghiem_thu: 'Đã nghiệm thu', tra_lai: 'Trả lại' };
 const FG_STATUS = { cho_kho_xac_nhan: 'Chờ kho xác nhận', nhap_mot_phan: 'Đã nhập một phần', da_nhap: 'Đã nhập đủ', nhap_thieu: 'Nhập thiếu', tu_choi: 'Kho từ chối' };
 const QC_TXT = { dat: 'Đạt, chờ công đoạn sau', tam_giu: 'Tạm giữ', lam_lai: 'Làm lại', loi: 'Lỗi chờ xử lý' };
 const qcPill = (q) => h('span', { class: 'pill qc-' + q }, QC_TXT[q] || q);
@@ -808,7 +808,7 @@ async function pageReports2(root) {
           h('td', { class: 'num', 'data-label': 'Đầu vào' }, r.input_lot_code ? `${nf(r.qty_input)} (${r.input_lot_code})` : '—'),
           h('td', { class: 'num', 'data-label': 'Thực hiện' }, nf(r.quantity)), h('td', { class: 'num', 'data-label': 'BTP' }, nf(r.qty_wip)), h('td', { class: 'num', 'data-label': 'Lỗi' }, nf(r.qty_defect)), h('td', { class: 'num', 'data-label': 'Làm lại' }, nf(r.qty_rework)),
           h('td', { class: 'num', 'data-label': 'Đạt QC' }, r.qc_pass == null ? '—' : nf(r.qc_pass)),
-          h('td', { 'data-label': 'Trạng thái' }, r.can_accept ? h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: accept(r) }, 'QC / nghiệm thu'), h('button', { class: 'btn', type: 'button', onclick: ret(r) }, 'Trả lại'))
+          h('td', { 'data-label': 'Trạng thái' }, r.can_accept ? h('div', { class: 'actions' }, (r.use_bm03 ? h('button', { class: 'btn primary', type: 'button', onclick: () => bm03Panel({ report_id: r.id }) }, 'Lập BM-03') : h('button', { class: 'btn primary', type: 'button', onclick: accept(r) }, 'QC / nghiệm thu')), r.status === 'dang_kiem' ? null : h('button', { class: 'btn', type: 'button', onclick: ret(r) }, 'Trả lại'))
             : r.can_mgr_receive ? h('div', { class: 'actions' }, h('span', { class: 'muted small' }, REP_STATUS[r.status]), h('button', { class: 'btn primary', type: 'button', onclick: async (e) => { const q = prompt(`Đếm thực nhận từ ${r.reported_by_name} (BM-09). Nhân viên bàn giao ${nf(r.quantity)}. Khác số này thì bấm "Trả lại".`, r.quantity); if (q == null) return; if (await tx(e.currentTarget, `/api/production/reports/${r.id}/receive`, { received_qty: Number(q) }, 'Đã nhận bàn giao — chuyển QC kiểm tra')) render(); } }, 'Quản lý nhận bàn giao'), h('button', { class: 'btn', type: 'button', onclick: ret(r) }, 'Trả lại'))
             : REP_STATUS[r.status] || r.status)))))) : h('p', { class: 'empty' }, 'Chưa có báo cáo.')));
 }
