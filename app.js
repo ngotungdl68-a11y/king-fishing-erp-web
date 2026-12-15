@@ -82,6 +82,7 @@ const MENU = [
   { label: '01. Tổng quan', desc: 'Tình hình chung và việc cần xử lý', icon: I.home, subs: [
     ['Bảng điều hành', 'dieu-hanh', 'Xem nhanh sản xuất và việc chờ xử lý'],
     ['Cảnh báo & nhắc việc', 'canh-bao', 'Theo dõi và xử lý các cảnh báo'],
+    ['Hồ sơ điện tử 5 tập', 'ho-so', 'Kho · quản lý nhóm · nhân viên · QC · kế toán; hồ sơ theo lệnh'],
     ['Phê duyệt chờ xử lý', 'phe-duyet', 'Lệnh, kế hoạch, chứng từ chờ duyệt'],
     ['Lịch công việc', 'lich', 'Việc và hạn xử lý theo ngày'],
     ['Hướng dẫn sử dụng', 'huong-dan', 'Hướng dẫn thiết lập và làm việc từng bước']] },
@@ -112,9 +113,11 @@ const MENU = [
     ['Lô vật tư theo trạng thái', 'kho-lo', 'Chờ kiểm tra, đạt, cách ly, chờ trả nhà cung cấp'],
     ['Giao nhận vật tư (BM-01A, BM-02)', 'kho-giao-nhan', 'Kho → quản lý nhóm → nhân viên'],
     ['Vật tư theo người giữ', 'kho-nguoi-giu', 'Ai đang giữ, bao nhiêu, đã dùng, còn lại; đối chiếu cuối ngày']] },
-  { label: '05. Chất lượng & Hao hụt', desc: 'Kiểm tra vật tư đầu vào, tiêu chuẩn, thông số kiểm soát', icon: I.shield, subs: [
+  { label: '05. Chất lượng & Hao hụt', desc: 'Kiểm tra vật tư, thành phẩm, xử lý hàng lỗi, hao hụt, tiêu chuẩn', icon: I.shield, subs: [
     ['Kiểm tra vật tư đầu vào (BM-01)', 'qc-dau-vao', 'Phiếu kiểm tra theo lô, phê duyệt, in phiếu'],
     ['Kiểm tra thành phẩm (BM-03)', 'qc-thanh-pham', 'Chờ kiểm, đạt, chờ sửa, kiểm lại, đóng gói, đủ điều kiện nhập kho; tỷ lệ lỗi'],
+    ['Xử lý hàng lỗi (BM-11)', 'qc-hang-loi', 'Cách ly, phương án xử lý, sửa, thu hồi vật tư, phân bổ công sửa'],
+    ['Hao hụt & chi phí chất lượng', 'qc-hao-hut', 'Đối chiếu hao hụt BM-05, tỷ lệ lỗi, chi phí lỗi'],
     ['Tiêu chuẩn chất lượng', 'qc-tieu-chuan', 'Đầu vào · thành phẩm · đóng gói; phiên bản, giám đốc ban hành'],
     ['Thông số kiểm soát', 'qc-thong-so', 'Ngưỡng lỗi, số ngày cảnh báo — giám đốc duyệt']] },
   { label: '06. Kỹ thuật & Máy móc', desc: 'Quy trình, SOP và bảo trì máy móc', icon: I.gear, route: 'may-moc' },
@@ -419,7 +422,7 @@ function pageSoon(root, title) {
   root.replaceChildren(h('section', { class: 'card' }, h('p', { class: 'empty' }, `Phân hệ “${title}” sẽ triển khai sau khi bộ khung giao diện, phân quyền và logic kiểm soát dùng chung đạt kiểm thử (Quy chuẩn V2.1, mục 13).`)));
 }
 
-const PAGES = { 'kho-lo': pageLots, 'kho-nguoi-giu': pageHolders, 'kho-giao-nhan': pageHandover, 'qc-dau-vao': pageIqc, 'qc-thanh-pham': pageFgQc, 'qc-tieu-chuan': pageQualityStandards, 'qc-thong-so': pageControlParams, 'ke-hoach': pagePlans, 'lenh-sx': pageOrders, 'lich-sx': pageSchedule, 'cap-vat-tu': pageMatRequests, 'phan-cong': pageAssign, 'bao-cao-sl': pageReports2, 'bao-loi': pageReports2, 'nhap-tp': pageFgReceipts, 'ban-thanh-pham': pageWip, 'tien-do': pageProgress, 'thong-ke': pageStats, 'san-pham': pageProducts, 'phe-duyet': pageApprovalsAll, 'kho': pageStock, 'danh-muc': pageCatalog, 'tai-khoan': pageUsers, 'doi-mat-khau': pagePassword, 'canh-bao': pageAlerts, 'uy-quyen': pageDelegations, 'nhat-ky': pageAudit, 'giao-viec': pageTasks, 'san-luong': pageLabor, 'ky-ke-toan': pageLockPeriods, 'dieu-hanh': pageDashboard,
+const PAGES = { 'kho-lo': pageLots, 'kho-nguoi-giu': pageHolders, 'kho-giao-nhan': pageHandover, 'qc-dau-vao': pageIqc, 'qc-thanh-pham': pageFgQc, 'qc-tieu-chuan': pageQualityStandards, 'qc-hang-loi': pageDefects, 'qc-hao-hut': pageLoss, 'ho-so': pageDossier, 'qc-thong-so': pageControlParams, 'ke-hoach': pagePlans, 'lenh-sx': pageOrders, 'lich-sx': pageSchedule, 'cap-vat-tu': pageMatRequests, 'phan-cong': pageAssign, 'bao-cao-sl': pageReports2, 'bao-loi': pageReports2, 'nhap-tp': pageFgReceipts, 'ban-thanh-pham': pageWip, 'tien-do': pageProgress, 'thong-ke': pageStats, 'san-pham': pageProducts, 'phe-duyet': pageApprovalsAll, 'kho': pageStock, 'danh-muc': pageCatalog, 'tai-khoan': pageUsers, 'doi-mat-khau': pagePassword, 'canh-bao': pageAlerts, 'uy-quyen': pageDelegations, 'nhat-ky': pageAudit, 'giao-viec': pageTasks, 'san-luong': pageLabor, 'ky-ke-toan': pageLockPeriods, 'dieu-hanh': pageDashboard,
   // V2.8
   'dm-nvl': pageNvl, 'dm-btp': pageBtp, 'dm-tp': pageFinished, 'dm-quy-cach': pagePackSpecsAll, 'dm-quy-chuan': pageStandards, 'dm-spm': pageNpd,
   'dt-ncc': pageSuppliers, 'dt-kh': pageCustomers, 'dt-thuong-hieu': pageBrands, 'dt-de-nghi-mua': pagePurchaseRequests, 'dt-don-mua': pagePurchaseOrders, 'dt-giao-hang': pageDeliveries, 'dt-cong-no': pageDebtsAll,

@@ -174,16 +174,21 @@ async function reworkList() {
       h('tbody', {}, rows.map(w => h('tr', {}, h('td', {}, h('b', {}, w.code)), h('td', {}, w.order_code), h('td', { class: 'wrap' }, w.defect_desc + (w.extra_materials ? ' · vật tư thêm: ' + w.extra_materials : '')), h('td', {}, w.assignee_name), h('td', { class: 'num' }, nf(w.qty_done ?? w.qty)),
         h('td', {}, dmy(w.due_date), w.overdue ? h('span', { class: 'risk qua_han' }, 'Quá hạn') : null), h('td', {}, w.status_label),
         h('td', {}, w.can_receive ? btn('Ký nhận sửa', async (e) => { if (await tx(e.currentTarget, `/api/quality/reworks/${w.id}/receive`, {}, 'Đã nhận')) render(); }, true) : null,
-          w.can_done ? btn('Báo đã sửa xong', async (e) => { const q = prompt('Số bộ đã sửa xong:', w.qty); if (q && await tx(e.currentTarget, `/api/quality/reworks/${w.id}/done`, { qty_done: q }, 'Đã báo — chờ QC kiểm lại')) render(); }, true) : null,
+          w.can_done ? btn('Báo đã sửa xong', () => reworkDonePanel(w), true) : null,
+          ['cho_nhan', 'dang_sua'].includes(w.status) && isRole('quan_ly_xuong') ? btn('Cấp vật tư bổ sung', () => supplyPanel(w.id, render)) : null,
           w.can_cancel ? btn('Hủy', async (e) => { const reason = prompt('Lý do hủy:'); if (reason && await tx(e.currentTarget, `/api/quality/reworks/${w.id}/cancel`, { reason }, 'Đã hủy')) render(); }) : null)))))));
 }
 function lotDecision(x, act) {
   const lbl = act === 'scrap' ? 'Duyệt tiêu hủy' : 'Chấp nhận ngoại lệ (hàng cách ly đạt)';
   openPanel(`${lbl} · lô ${x.code}`, (body, close) => {
-    const f = h('form', { class: 'form-grid' }, fieldH('Số bộ', h('input', { name: 'qty', type: 'number', min: 1, max: x.qty, value: x.qty })), fieldH('Lý do / căn cứ quyết định *', h('input', { name: 'reason', required: true })),
+    const exc = act === 'exception' ? [fieldH('Phạm vi sử dụng *', h('input', { name: 'scope_use', required: true, placeholder: 'VD: hàng mẫu nội bộ' })), fieldH('Điều kiện *', h('input', { name: 'conditions', required: true })),
+      h('label', {}, h('input', { type: 'checkbox', name: 'allow_sale' }), ' Được vào kho thành phẩm để bán'), h('label', {}, h('input', { type: 'checkbox', name: 'allow_labor' }), ' Được tính tiền công'),
+      fieldH('Khách hàng đồng ý (hàng OEM)', h('input', { name: 'customer_consent' })),
+      h('p', { class: 'muted small', style: 'grid-column:1/-1' }, 'Không chấp nhận ngoại lệ với yêu cầu an toàn / bắt buộc (lực tải, lưỡi nứt) hoặc điều khoản hợp đồng khách. Hàng ngoại lệ không tính là hàng đạt thông thường, không đổi tỷ lệ lỗi lần đầu.')] : [];
+    const f = h('form', { class: 'form-grid' }, fieldH('Số bộ', h('input', { name: 'qty', type: 'number', min: 1, max: x.qty, value: x.qty })), fieldH('Lý do / căn cứ quyết định *', h('input', { name: 'reason', required: true })), ...exc,
       h('p', { class: 'muted small', style: 'grid-column:1/-1' }, 'Chỉ giám đốc hoặc người được giám đốc ủy quyền (trong hạn mức, còn hiệu lực). Người kiểm tra / người đề xuất không tự duyệt.'),
       h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, lbl)));
-    f.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(f.querySelector('button[type=submit]'), `/api/quality/lots/${x.id}/${act}`, Object.fromEntries(new FormData(f)), 'Đã ghi nhận quyết định')) { close(); render(); } });
+    f.addEventListener('submit', async (e) => { e.preventDefault(); const v = Object.fromEntries(new FormData(f)); if (act === 'exception') { v.allow_sale = !!v.allow_sale; v.allow_labor = !!v.allow_labor; } if (await tx(f.querySelector('button[type=submit]'), `/api/quality/lots/${x.id}/${act}`, v, 'Đã ghi nhận quyết định')) { close(); render(); } });
     put(body, f);
   });
 }
