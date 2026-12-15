@@ -269,6 +269,7 @@ async function pageQualityStandards(root) {
       h('input', { placeholder: 'Mã', style: 'width:60px', value: c.code || '', 'data-k': 'code', readonly: req }), h('input', { placeholder: 'Tiêu chí *', value: c.name || '', 'data-k': 'name', readonly: req }),
       h('select', { 'data-k': 'method' }, Object.entries(qMeta.methods).map(([k, l]) => h('option', { value: k, selected: c.method === k }, l))), h('input', { placeholder: 'Dụng cụ', style: 'width:110px', value: c.tool || '', 'data-k': 'tool' }),
       h('input', { placeholder: 'Đơn vị', style: 'width:60px', value: c.unit || '', 'data-k': 'unit' }), h('input', { placeholder: 'Giá trị chuẩn', style: 'width:100px', value: c.target || '', 'data-k': 'target' }), h('input', { placeholder: 'Dung sai', style: 'width:90px', value: c.tolerance || '', 'data-k': 'tolerance' }),
+      h('label', { class: 'small', title: 'Lỗi ảnh hưởng công năng, độ bền, an toàn: không được chấp nhận ngoại lệ' }, h('input', { type: 'checkbox', 'data-k': 'no_exception', checked: !!c.no_exception }), ' Không chấp nhận ngoại lệ'),
       req ? h('span', { class: 'muted small' }, 'bắt buộc') : h('button', { class: 'btn', type: 'button', onclick: (e) => e.currentTarget.parentElement.remove(), 'aria-label': 'Xóa' }, '×')));
     const grp = select('product_group', [['theo', 'Thẻo'], ['truc', 'Trục'], ['phao', 'Phao']]);
     const base = () => { crit.replaceChildren(); (stdCat === 'dong_goi' ? qMeta.pack_required : grp.value === 'theo' ? qMeta.theo_required : []).forEach(c => addC(c, true)); };
@@ -284,7 +285,7 @@ async function pageQualityStandards(root) {
       fieldH('Hình ảnh / video hướng dẫn', h('input', { name: 'media' }), 'Các đường dẫn https://, cách nhau bằng dấu cách'), fieldH('Ngày hiệu lực', h('input', { name: 'effective_from', type: 'date' }), 'Trống = từ ngày ban hành'),
       fieldH('Ghi chú', h('input', { name: 'note' })), h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Gửi giám đốc ban hành')));
     f.addEventListener('submit', async (e) => { e.preventDefault(); const v = Object.fromEntries(new FormData(f)); v.sku_ids = [...skus.selectedOptions].map(o => Number(o.value));
-      const criteria = [...crit.querySelectorAll('.crit')].map(r => Object.fromEntries([...r.querySelectorAll('[data-k]')].map(i => [i.dataset.k, i.value])));
+      const criteria = [...crit.querySelectorAll('.crit')].map(r => Object.fromEntries([...r.querySelectorAll('[data-k]')].map(i => [i.dataset.k, i.type === 'checkbox' ? i.checked : i.value])));
       if (await tx(f.querySelector('button[type=submit]'), '/api/iqc/standards', { ...v, category: stdCat, criteria }, (r) => `Đã lập ${r.code} phiên bản ${r.version} — chờ giám đốc ban hành`)) { close(); render(); } });
     put(body, h('p', { class: 'muted small' }, 'Ban hành do giám đốc hoặc người được ủy quyền; người lập không tự ban hành. Phiên bản mới không thay tiêu chuẩn của lệnh đang thực hiện (lệnh lưu phiên bản khi duyệt).'), f);
   });
@@ -297,8 +298,8 @@ async function pageQualityStandards(root) {
         s.can_decide ? btn('Không duyệt', async (e) => { const reason = prompt('Lý do không duyệt:'); if (reason && await tx(e.currentTarget, `/api/iqc/standards/${s.id}/decide`, { decision: 'tu_choi', reason }, 'Đã ghi nhận')) render(); }) : null)),
       h('p', { class: 'muted small' }, `Áp dụng: ${s.skus.length ? 'mã ' + s.skus.join(', ') : 'chung nhóm ' + (s.product_group || '—')}${s.brand_name ? ' · thương hiệu ' + s.brand_name : ''} · Lấy mẫu: ${s.sampling_method || '—'}${s.sample_size ? ' (' + s.sample_size + ' mẫu)' : ''} · Tần suất: ${s.frequency || '—'} · Hiệu lực: ${s.effective_from ? dmy(s.effective_from) : '—'} · Người lập: ${s.created_by_name || '—'} · Người ban hành: ${s.approved_by_name || '—'} · Lệnh đang lưu phiên bản này: ${s.orders_using}`),
       s.media.length ? h('p', { class: 'small' }, 'Hướng dẫn: ', s.media.map((u, k) => h('a', { href: u, target: '_blank', rel: 'noopener' }, `Tệp ${k + 1} `))) : null,
-      h('div', { class: 'scroll' }, h('table', { class: 'mini cards' }, h('thead', {}, h('tr', {}, ['Tiêu chí', 'Phương pháp', 'Dụng cụ', 'Đơn vị', 'Giá trị chuẩn', 'Dung sai'].map(x => h('th', {}, x)))),
-        h('tbody', {}, s.criteria.map(c => h('tr', {}, h('td', {}, c.name, c.required ? ' *' : ''), h('td', {}, qMeta.methods[c.method] || c.method || '—'), h('td', {}, c.tool || '—'), h('td', {}, c.unit || '—'), h('td', {}, c.target || 'chưa ban hành'), h('td', {}, c.tolerance || '—')))))))));
+      h('div', { class: 'scroll' }, h('table', { class: 'mini cards' }, h('thead', {}, h('tr', {}, ['Tiêu chí', 'Phương pháp', 'Dụng cụ', 'Đơn vị', 'Giá trị chuẩn', 'Dung sai', 'Ngoại lệ'].map(x => h('th', {}, x)))),
+        h('tbody', {}, s.criteria.map(c => h('tr', {}, h('td', {}, c.name, c.required ? ' *' : ''), h('td', {}, qMeta.methods[c.method] || c.method || '—'), h('td', {}, c.tool || '—'), h('td', {}, c.unit || '—'), h('td', {}, c.target || 'chưa ban hành'), h('td', {}, c.tolerance || '—'), h('td', {}, c.no_exception ? 'Không được ngoại lệ' : 'Theo thẩm quyền')))))))));
 }
 function catTabs(rows) {
   return h('div', { class: 'tabs', role: 'tablist' }, Object.entries(qMeta.categories).map(([k, l]) => h('button', { type: 'button', role: 'tab', class: 'tab' + (stdCat === k ? ' on' : ''), onclick: () => { stdCat = k; render(); } },

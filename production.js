@@ -60,6 +60,10 @@ const OPT_COLS = [['brand_name', 'Thương hiệu'], ['customer_name', 'Khách O
 const HIDEABLE = [['origin', 'Nguồn gốc / Mã KHSX'], ['purpose', 'Mục đích sản xuất'], ['contract', 'Số hợp đồng'], ['sku', 'Sản phẩm/SKU'], ['workshop', 'Nhóm sản xuất'], ['unit', 'ĐVT'], ['plan', 'Kế hoạch'], ['qc', 'Đạt QC'], ['imp', 'Đã nhập kho'], ['miss', 'Còn thiếu đạt QC'],
   ['wait', 'Còn chờ nhập kho'], ['due', 'Hạn hoàn thành'], ['mgr', 'Phụ trách'], ['prog', 'Tiến độ']];
 
+// V2.12.6 mục 2.3: ô chọn máy (danh mục máy + "Không sử dụng máy"); không bắt buộc với việc không dùng máy
+function machineSel(list, empty = '— Chưa chọn máy —') {
+  return h('select', { name: 'machine', 'aria-label': 'Máy' }, h('option', { value: '' }, empty), (list || []).map(x => h('option', { value: x.code }, x.code === 'khong_dung_may' ? x.name : `${x.code} · ${x.name}`)));
+}
 async function pageOrders(root) {
   const m = await meta();
   of.pageSize = prefs.ordPageSize || of.pageSize;
@@ -349,7 +353,7 @@ function orderPanel(id) {
     const s = d.settlement;
     put(body,
       h('div', { class: 'toolbar' }, h('div', { class: 'left' }, h('strong', { style: 'font-size:18px' }, o.code), h('span', { class: 'muted small' }, `${o.sku_name} · ${o.sku_code} · BOM v${o.bom_version || '?'}`)), stPill(o)),
-      h('div', { class: 'actions' }, typeof orderRecordsPanel === 'function' ? h('button', { class: 'btn', type: 'button', onclick: () => orderRecordsPanel(o.id, o.code) }, 'Hồ sơ chứng từ lệnh') : null, typeof dossierPanel === 'function' && typeof isAcc === 'function' && isAcc() ? h('button', { class: 'btn', type: 'button', onclick: () => dossierPanel(o.id) }, 'Hồ sơ kế toán') : null, d.actions.map(a => h('button', { class: 'btn' + (['approve', 'submit'].includes(a) ? ' primary' : ['cancel', 'reject'].includes(a) ? ' danger' : ''), type: 'button', onclick: (e) => act(a, e.currentTarget) }, ACTION_LABEL[a] || a)),
+      h('div', { class: 'actions' }, typeof orderRecordsPanel === 'function' ? h('button', { class: 'btn', type: 'button', onclick: () => orderRecordsPanel(o.id, o.code) }, 'Hồ sơ chứng từ lệnh') : null, typeof carryoverPanel === 'function' ? h('button', { class: 'btn', type: 'button', onclick: () => carryoverPanel(o) }, 'Chuyển sang lệnh khác') : null, typeof dossierPanel === 'function' && typeof isAcc === 'function' && isAcc() ? h('button', { class: 'btn', type: 'button', onclick: () => dossierPanel(o.id) }, 'Hồ sơ kế toán') : null, d.actions.map(a => h('button', { class: 'btn' + (['approve', 'submit'].includes(a) ? ' primary' : ['cancel', 'reject'].includes(a) ? ' danger' : ''), type: 'button', onclick: (e) => act(a, e.currentTarget) }, ACTION_LABEL[a] || a)),
         s && s.status === 'cho_duyet' && s.submitted_by !== state.me.user.id && (canDo('approve') || canDo('check')) ? [
           h('button', { class: 'btn primary', type: 'button', onclick: async (e) => { if (await tx(e.currentTarget, `/api/production/settlements/${s.id}/decide`, { approve: true }, 'Đã duyệt quyết toán')) again(); } }, 'Duyệt quyết toán'),
           h('button', { class: 'btn danger', type: 'button', onclick: async (e) => { const n = prompt('Lý do không duyệt:'); if (!n) return; if (await tx(e.currentTarget, `/api/production/settlements/${s.id}/decide`, { approve: false, note: n }, 'Đã trả lại quyết toán')) again(); } }, 'Không duyệt')] : null),
@@ -659,7 +663,7 @@ async function pageMatRequests(root) {
   const f = h('form', { class: 'form-grid' }, field('Lệnh sản xuất', oSel), field('Công đoạn', stageSel), field('Người nhận vật tư', recvSel),
     field('Loại cấp', select('purpose', [['', 'Vật tư sản xuất theo định mức bộ'], ['dong_goi', 'Bao bì cho bước đóng gói (theo số hộp)']])),
     field('Lần cấp', select('kind', [['lan_dau', 'Theo định mức lệnh'], ['bo_sung', 'Cấp bổ sung (ghi lý do)']])), fieldH('Lý do cấp bổ sung', h('input', { name: 'reason' })),
-    fieldH('Lý do giao thẳng nhân viên (ngoại lệ)', h('input', { name: 'direct_reason' }), 'Thẻo: kho giao quản lý nhóm (BM-01A), quản lý cấp cho nhân viên (BM-02). Chỉ ghi khi bắt buộc giao thẳng.'),
+    h('p', { class: 'muted small', style: 'grid-column:1/-1' }, 'Thẻo: kho giao cho quản lý nhóm (BM-01A), quản lý nhóm cấp cho từng nhân viên (BM-02). Không giao thẳng cho nhân viên thẻo.'),
     h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Lập yêu cầu theo định mức BOM')));
   f.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(f.querySelector('button[type=submit]'), '/api/production/material-requests', Object.fromEntries(new FormData(f)), r => `Đã lập ${r.code}, chờ kho giao`)) render(); });
   const receive = (l) => async (e) => {
@@ -714,6 +718,7 @@ async function pageMatRequests(root) {
 // ---------- 05. Phân công sản xuất: giao việc theo nhân viên và công đoạn; phụ trách chính + phối hợp; SOP, video, tiêu chuẩn QC ----------
 const asf = { workshop: '', team: '', worker: '', stage: '' };
 async function pageAssign(root) {
+  const machines = await api('/api/production/machines').catch(() => []);
   const m = await meta(); loadF('phan-cong', asf);
   const [list, orders, workers, reqs] = await Promise.all([api('/api/production/assignments?' + qs({ workshop: asf.workshop, team: asf.team, worker: asf.worker, stage: asf.stage })), canDo('submit') ? ordersFor(['da_cap_vat_tu', 'dang_san_xuat']) : [],
     api('/api/production/workers'), canDo('submit') ? api('/api/production/material-requests') : []]);
@@ -737,7 +742,7 @@ async function pageAssign(root) {
   const f = h('form', { class: 'form-grid' }, field('Lệnh', oSel), field('Công đoạn', stageSel),
     field('Tổ (nếu nhóm có tổ)', asTeam),
     field('Nhân viên phụ trách chính', asMain),
-    field('Người phối hợp', coSel), field('Máy', h('input', { name: 'machine' })), field('Sản lượng giao', h('input', { name: 'target_qty', type: 'number', min: 0 })), field('Hạn', h('input', { name: 'due_date', type: 'date' })),
+    field('Người phối hợp', coSel), field('Máy sử dụng', machineSel(machines)), field('Sản lượng giao', h('input', { name: 'target_qty', type: 'number', min: 0 })), field('Hạn', h('input', { name: 'due_date', type: 'date' })),
     field('Phiếu cấp vật tư liên kết', mrSel), field('SOP', h('input', { name: 'sop_ref', placeholder: 'Mặc định theo lệnh' })), field('Video hướng dẫn (đường dẫn)', h('input', { name: 'video_url', type: 'url' })),
     field('Tiêu chuẩn QC', h('input', { name: 'qc_standard' })), field('Kỹ năng đã xác nhận', h('input', { name: 'skill_note' })),
     h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Giao việc')));
@@ -764,6 +769,7 @@ async function pageAssign(root) {
 // ---------- 06. Báo cáo sản lượng (và Báo lỗi QC trên điện thoại) ----------
 const rpf = { workshop: '', team: '', worker: '', stage: '' };
 async function pageReports2(root) {
+  const machines = await api('/api/production/machines').catch(() => []);
   const m = await meta(), focusDefect = location.hash.includes('bao-loi'); loadF('bao-cao', rpf);
   const [list, orders, wip, workers] = await Promise.all([api('/api/production/reports?' + qs({ workshop: rpf.workshop, team: rpf.team, worker: rpf.worker, stage: rpf.stage })), canDo('create') ? ordersFor(['da_cap_vat_tu', 'dang_san_xuat']) : [],
     api('/api/production/wip?pageSize=100&qc=dat'), canDo('accept') || canDo('submit') ? api('/api/production/workers') : []]);
@@ -780,6 +786,7 @@ async function pageReports2(root) {
   const oSel = select('order_id', orderOpts(orders), PREFILL.order_id, { onchange: fill }); stageSel.addEventListener('change', fill); fill();
   const f = h('form', { class: 'form-grid' }, field('Lệnh', oSel), field('Công đoạn', stageSel), field('Ngày', h('input', { name: 'work_date', type: 'date', value: new Date().toISOString().slice(0, 10) })),
     field('Ca', select('shift', [['Ca 1', 'Ca 1'], ['Ca 2', 'Ca 2'], ['Ca 3', 'Ca 3']])),
+    fieldH('Máy thực tế đợt này', machineSel(machines, '— Theo máy đã phân công —'), 'Đổi máy trong ca thì chọn máy thực tế của đợt sản lượng này. Làm thủ công chọn "Không sử dụng máy".'),
     field('Lô bán thành phẩm đầu vào', lotSel), field('Số đầu vào lấy từ lô', h('input', { name: 'qty_input', type: 'number', min: 0 })),
     field('Số được giao', asg), field('Hoặc nhập: số hộp đủ', h('input', { name: 'boxes_done', type: 'number', min: 0, step: 1 })), field('+ số bộ lẻ', h('input', { name: 'loose_sets', type: 'number', min: 0 })), field('Số bộ hoàn thành', h('input', { name: 'qty_done', type: 'number', min: 0, value: focusDefect ? 0 : '' })),
     field('Số bộ chưa hoàn thiện (làm tiếp sau)', h('input', { name: 'qty_wip', type: 'number', min: 0 })), field(focusDefect ? 'Số lỗi phát hiện' : 'Lỗi không sửa được', h('input', { name: 'qty_defect', type: 'number', min: 0, required: focusDefect })),

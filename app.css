@@ -345,3 +345,25 @@ abbr[title] { text-decoration: underline dotted; cursor: help; }
 .holders { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; padding: 4px 14px 14px; }
 .holder { text-align: left; background: #fff; border: 1px solid #D5DCE5; border-radius: 10px; padding: 10px 12px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; font: inherit; }
 .holder:hover { border-color: #1E3A5F; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+
+/* V2.12.6 / V2.13.1 — giao diện theo nhiệm vụ: 3 khu vực và màu ô dữ liệu (luôn kèm chữ, không chỉ dựa vào màu) */
+.mission { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0 10px; padding: 8px 10px; border-radius: 8px; background: #F7F8FA; border: 1px solid #E3E6EA; }
+.mission .who { font-weight: 600; white-space: nowrap; }
+.zone { border-radius: 10px; padding: 10px 12px; margin: 10px 0; border: 1px solid; }
+.zone > .zone-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+.zone > .zone-head h3 { margin: 0; font-size: 15px; }
+.zone-todo { background: #FFF4E5; border-color: #F2B366; }
+.zone-do { background: #EEF5FD; border-color: #8DB4E2; }
+.zone-watch { background: #F4F5F7; border-color: #D5D9DE; }
+.zone-badge { font-size: 12px; padding: 1px 8px; border-radius: 10px; background: #fff; border: 1px solid currentColor; }
+.f-auto, input.f-auto, td.f-auto { background: #EAF4FF !important; }
+.f-decide, input.f-decide, td.f-decide { background: #FFF8DB !important; }
+.f-ro, input.f-ro, td.f-ro { background: #F1F3F4 !important; }
+.f-warn, td.f-warn { background: #FDECEA !important; }
+.f-done, td.f-done { background: #E7F6EC !important; }
+.legend-colors { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+.legend-colors span { padding: 1px 8px; border-radius: 6px; border: 1px solid #D5D9DE; }
+.steps-next { font-size: 13px; }
+.steps-next b { font-weight: 600; }
+.doc-print { background: #fff; color: #111; padding: 12px; border: 1px solid #ddd; }
+@media print { body * { visibility: hidden; } .doc-print, .doc-print * { visibility: visible; } .doc-print { position: absolute; left: 0; top: 0; border: 0; } }

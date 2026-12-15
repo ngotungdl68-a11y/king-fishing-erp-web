@@ -85,7 +85,8 @@ const MENU = [
     ['Hồ sơ điện tử 5 tập', 'ho-so', 'Kho · quản lý nhóm · nhân viên · QC · kế toán; hồ sơ theo lệnh'],
     ['Phê duyệt chờ xử lý', 'phe-duyet', 'Lệnh, kế hoạch, chứng từ chờ duyệt'],
     ['Lịch công việc', 'lich', 'Việc và hạn xử lý theo ngày'],
-    ['Hướng dẫn sử dụng', 'huong-dan', 'Hướng dẫn thiết lập và làm việc từng bước']] },
+    ['Hướng dẫn sử dụng', 'huong-dan', 'Hướng dẫn thiết lập và làm việc từng bước'],
+    ['Thư viện biểu mẫu', 'thu-vien', '12 biểu mẫu V02, hướng dẫn V04, sơ đồ giao nhận, bìa hồ sơ, thuật ngữ']] },
   // Nhóm 02 theo V2.3, mô tả cập nhật V2.4: 10 mục con, mỗi mục hai dòng (tên + mô tả đúng bảng mục 2 của đặc tả). Không có menu "Thành phẩm" riêng.
   { label: '02. Kế hoạch & Sản xuất', desc: 'Lập kế hoạch và điều hành sản xuất', icon: I.cal, numbered: true, subs: [
     ['Kế hoạch sản xuất', 'ke-hoach', 'Sản xuất mặt hàng gì, bao nhiêu, khi nào'],
@@ -94,6 +95,9 @@ const MENU = [
     ['Yêu cầu cấp vật tư', 'cap-vat-tu', 'Đề nghị kho cấp nguyên vật liệu'],
     ['Phân công sản xuất', 'phan-cong', 'Giao việc theo nhân viên và công đoạn'],
     ['Báo cáo sản lượng', 'bao-cao-sl', 'Ghi nhận số lượng sản xuất thực tế'],
+    ['Báo cáo sản lượng ngày (BM-04)', 'bao-cao-ngay', 'Tự tổng hợp từ chứng từ; quản lý nhóm xác nhận cuối ngày'],
+    ['Kiểm tra công việc hằng ngày (BM-07)', 'kiem-tra-ngay', 'Việc đầu ca / trong ca / cuối ca của quản lý nhóm'],
+    ['Báo cáo tổng hợp tháng (BM-06)', 'bao-cao-thang', 'Đầu kỳ / phát sinh / cuối kỳ; chốt lưu phiên bản'],
     ['Quản lý bán thành phẩm', 'ban-thanh-pham', 'Theo dõi hàng chưa hoàn thiện'],
     ['Yêu cầu nhập thành phẩm', 'nhap-tp', 'Bàn giao sản phẩm đạt chất lượng về kho'],
     ['Tiến độ sản xuất', 'tien-do', 'Theo dõi tiến độ từng nhóm, từng lệnh'],
@@ -148,12 +152,15 @@ const MENU = [
     ['Công nợ phải trả', 'kt-phai-tra', 'Theo nhà cung cấp và chứng từ'],
     ['Đối chiếu MISA', 'kt-doi-chieu-misa', 'Khớp hoặc chênh lệch từng chứng từ'],
     ['Xuất dữ liệu kế toán', 'kt-xuat-misa', 'Excel theo mẫu MISA, ánh xạ mã'],
-    ['Khóa kỳ dữ liệu', 'ky-ke-toan', 'Kiểm tra và khóa kỳ']] },
+    ['Khóa kỳ dữ liệu', 'ky-ke-toan', 'Kiểm tra và khóa kỳ'],
+    ['Chi trả tiền công', 'chi-tra-cong', 'Phiếu chi cho tiền công đã nghiệm thu; còn phải trả']] },
   { label: '12. Hệ thống & Cài đặt', desc: 'Danh mục, tài khoản, phân quyền', icon: I.lock, subs: [
     ['Danh mục nền', 'danh-muc', 'Nhóm, kho, vật tư, khách hàng'],
     ['Tài khoản & phân quyền', 'tai-khoan', 'Người dùng, vai trò và phạm vi'],
     ['Ủy quyền phê duyệt', 'uy-quyen', 'Giao quyền duyệt có thời hạn'],
-    ['Nhật ký kiểm soát', 'nhat-ky', 'Lịch sử thao tác, không sửa được']] }
+    ['Nhật ký kiểm soát', 'nhat-ky', 'Lịch sử thao tác, không sửa được'],
+    ['Nhập chứng từ giấy', 'nhap-chung-tu', 'Nhập lại phiếu giấy trực tiếp / bằng Excel, chống trùng'],
+    ['Chuyển đổi dữ liệu tại ngày chốt', 'chuyen-doi', 'Số dư ngày chốt — phương án A / B, đối chiếu trước / sau']] }
 ];
 const TITLES = { 'kho': 'Tồn kho & phiếu kho', 'danh-muc': 'Danh mục nền', 'tai-khoan': 'Tài khoản & phân quyền', 'doi-mat-khau': 'Đổi mật khẩu', 'canh-bao': 'Cảnh báo & nhắc việc', 'phe-duyet': 'Phê duyệt chờ xử lý', 'uy-quyen': 'Ủy quyền phê duyệt', 'nhat-ky': 'Nhật ký kiểm soát',
   'ban-thanh-pham': 'Quản lý bán thành phẩm', 'san-luong': 'Sản lượng & Tiền công', 'ky-ke-toan': 'Khóa kỳ dữ liệu', 'giao-viec': 'Nhân viên & giao việc', 'san-pham': 'Định mức sản phẩm (BOM)', 'gia-thanh': 'Giá thành theo lệnh sản xuất', 'bao-loi': 'Báo lỗi QC' };
@@ -422,7 +429,7 @@ function pageSoon(root, title) {
   root.replaceChildren(h('section', { class: 'card' }, h('p', { class: 'empty' }, `Phân hệ “${title}” sẽ triển khai sau khi bộ khung giao diện, phân quyền và logic kiểm soát dùng chung đạt kiểm thử (Quy chuẩn V2.1, mục 13).`)));
 }
 
-const PAGES = { 'kho-lo': pageLots, 'kho-nguoi-giu': pageHolders, 'kho-giao-nhan': pageHandover, 'qc-dau-vao': pageIqc, 'qc-thanh-pham': pageFgQc, 'qc-tieu-chuan': pageQualityStandards, 'qc-hang-loi': pageDefects, 'qc-hao-hut': pageLoss, 'ho-so': pageDossier, 'qc-thong-so': pageControlParams, 'ke-hoach': pagePlans, 'lenh-sx': pageOrders, 'lich-sx': pageSchedule, 'cap-vat-tu': pageMatRequests, 'phan-cong': pageAssign, 'bao-cao-sl': pageReports2, 'bao-loi': pageReports2, 'nhap-tp': pageFgReceipts, 'ban-thanh-pham': pageWip, 'tien-do': pageProgress, 'thong-ke': pageStats, 'san-pham': pageProducts, 'phe-duyet': pageApprovalsAll, 'kho': pageStock, 'danh-muc': pageCatalog, 'tai-khoan': pageUsers, 'doi-mat-khau': pagePassword, 'canh-bao': pageAlerts, 'uy-quyen': pageDelegations, 'nhat-ky': pageAudit, 'giao-viec': pageTasks, 'san-luong': pageLabor, 'ky-ke-toan': pageLockPeriods, 'dieu-hanh': pageDashboard,
+const PAGES = { 'kho-lo': pageLots, 'kho-nguoi-giu': pageHolders, 'kho-giao-nhan': pageHandover, 'qc-dau-vao': pageIqc, 'qc-thanh-pham': pageFgQc, 'qc-tieu-chuan': pageQualityStandards, 'qc-hang-loi': pageDefects, 'bao-cao-ngay': pageDaily, 'kiem-tra-ngay': pageChecks, 'bao-cao-thang': pageMonthly, 'chi-tra-cong': pagePayments, 'thu-vien': pageLibrary, 'nhap-chung-tu': pagePaper, 'chuyen-doi': pageConversion, 'qc-hao-hut': pageLoss, 'ho-so': pageDossier, 'qc-thong-so': pageControlParams, 'ke-hoach': pagePlans, 'lenh-sx': pageOrders, 'lich-sx': pageSchedule, 'cap-vat-tu': pageMatRequests, 'phan-cong': pageAssign, 'bao-cao-sl': pageReports2, 'bao-loi': pageReports2, 'nhap-tp': pageFgReceipts, 'ban-thanh-pham': pageWip, 'tien-do': pageProgress, 'thong-ke': pageStats, 'san-pham': pageProducts, 'phe-duyet': pageApprovalsAll, 'kho': pageStock, 'danh-muc': pageCatalog, 'tai-khoan': pageUsers, 'doi-mat-khau': pagePassword, 'canh-bao': pageAlerts, 'uy-quyen': pageDelegations, 'nhat-ky': pageAudit, 'giao-viec': pageTasks, 'san-luong': pageLabor, 'ky-ke-toan': pageLockPeriods, 'dieu-hanh': pageDashboard,
   // V2.8
   'dm-nvl': pageNvl, 'dm-btp': pageBtp, 'dm-tp': pageFinished, 'dm-quy-cach': pagePackSpecsAll, 'dm-quy-chuan': pageStandards, 'dm-spm': pageNpd,
   'dt-ncc': pageSuppliers, 'dt-kh': pageCustomers, 'dt-thuong-hieu': pageBrands, 'dt-de-nghi-mua': pagePurchaseRequests, 'dt-don-mua': pagePurchaseOrders, 'dt-giao-hang': pageDeliveries, 'dt-cong-no': pageDebtsAll,

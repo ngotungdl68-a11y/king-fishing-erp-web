@@ -112,6 +112,11 @@ function ncrPanel(id) {
           x.kind === 'delivered' ? btn('Đã truy xuất, báo khách', async (e) => { const note = prompt('Kết quả truy xuất / liên hệ khách:'); if (note && await tx(e.currentTarget, `/api/defects/holds/${x.id}/trace-done`, { note }, 'Đã ghi nhận')) reload(); })
             : btn('Giải phóng (hàng không bị ảnh hưởng)', async (e) => { const note = prompt('Căn cứ giải phóng (kết quả kiểm lại…):'); if (note && await tx(e.currentTarget, `/api/defects/holds/${x.id}/release`, { note }, 'Đã giải phóng')) reload(); }),
           x.kind === 'fg_stock' ? btn('Loại bỏ (điều chỉnh giảm tồn)', async (e) => { const reason = prompt('Lý do loại bỏ (cần thẩm quyền tiêu hủy):'); if (reason && await tx(e.currentTarget, `/api/defects/holds/${x.id}/scrap`, { reason }, 'Đã lập điều chỉnh giảm tồn')) reload(); }) : null) : null)))))) : null;
+      const srs = (n.supplier_returns || []).length ? h('section', {}, h('h3', {}, 'Trả / đổi hàng nhà cung cấp và công nợ'),
+        h('p', { class: 'muted small' }, 'Công nợ chỉ thay đổi khi kế toán đối soát có căn cứ (11 → Công nợ đối tác). Phiếu "chờ đổi hàng" hoàn tất khi kế toán xác nhận đã nhận hàng đổi.'),
+        h('table', { class: 'mini cards' }, h('thead', {}, h('tr', {}, ['Phiếu trả hàng', 'Nhà cung cấp', 'Số lượng', 'Hình thức', 'Trạng thái', 'Công nợ', ''].map(x => h('th', {}, x)))),
+          h('tbody', {}, n.supplier_returns.map(r => h('tr', {}, h('td', {}, h('b', {}, r.code)), h('td', {}, r.supplier_name || '—'), h('td', { class: 'num' }, nf(r.qty)), h('td', {}, r.settlement_label), h('td', {}, r.status_label, r.replace_ref ? h('div', { class: 'muted small' }, 'Phiếu nhập hàng đổi: ' + r.replace_ref) : null),
+            h('td', {}, r.ledger ? 'Đã ghi giảm công nợ' : 'Chưa ghi'), h('td', {}, h('a', { href: '#/dt-cong-no', onclick: close }, 'Mở công nợ'))))))) : null;
       const recs = n.recoveries.length ? h('section', {}, h('h3', {}, 'Phiếu thu hồi vật tư'), n.recoveries.map(r => recoveryCard(r, reload))) : null;
 
       const upd = P.manage ? h('details', {}, h('summary', {}, 'Cập nhật người phụ trách, hạn, nơi để, nguyên nhân'), (() => {
@@ -135,7 +140,7 @@ function ncrPanel(id) {
         return f;
       })()) : null;
       const hist = h('details', {}, h('summary', {}, `Lịch sử (${n.history.length})`), h('table', { class: 'mini' }, h('tbody', {}, n.history.map(x => h('tr', {}, h('td', {}, dd(x.at) + ' ' + String(x.at).slice(11, 16)), h('td', {}, x.username), h('td', {}, x.action), h('td', { class: 'wrap small' }, x.reason || ''))))));
-      put(body, info, desc, qtab, actions, lots, reworks, holds, recs, upd, scope, closeBox, hist);
+      put(body, info, desc, qtab, actions, lots, reworks, holds, recs, srs, upd, scope, closeBox, hist);
     };
     await load();
   });
@@ -290,7 +295,7 @@ function recoveryNewPanel() {
 // ---------- Phân bổ tiền công sửa ----------
 async function splitList() {
   const rows = await api('/api/defects/labor-splits');
-  return h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Phân bổ tiền công khi người khác sửa'), h('span', { class: 'muted small' }, 'Tổng tiền công sản xuất mỗi bộ không vượt 900đ, không trả hai lần. Công sửa thêm (nếu có chính sách) là khoản riêng, có duyệt.')),
+  return h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Phân bổ tiền công khi người khác sửa'), h('span', { class: 'muted small' }, 'Tổng tiền công mỗi bộ không vượt 900đ, không trả hai lần. Trong lúc chờ duyệt, chỉ tạm giữ tiền công của đúng số bộ này.')),
     h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Lệnh / phiếu', 'Số bộ', 'Tối đa', 'Người làm ban đầu', 'Người sửa', 'Công sửa thêm', 'Lý do', 'Trạng thái', ''].map(x => h('th', {}, x)))),
       h('tbody', {}, rows.length ? rows.map(s => h('tr', {}, h('td', {}, s.order_code, h('div', { class: 'muted small' }, `${s.rework_code || ''} · ${s.insp_code}`)), h('td', { class: 'num' }, nf(s.qty)), h('td', { class: 'num' }, fm(s.cap)),
         h('td', {}, s.producer_name, s.producer_amount != null ? h('div', {}, fm(s.producer_amount)) : null), h('td', {}, s.repairer_name, s.repairer_amount != null ? h('div', {}, fm(s.repairer_amount)) : null),
@@ -304,7 +309,7 @@ function splitPanel(s) {
   openPanel(`Đề xuất phân bổ tiền công · ${s.order_code}`, (body, close) => {
     const f = h('form', { class: 'form-grid' }, h('p', { class: 'muted small', style: 'grid-column:1/-1' }, `${nf(s.qty)} bộ sửa đạt · tối đa ${fm(s.cap)} (900đ/bộ). Không mặc định chuyển hết cho người sửa.`),
       fieldH(`Phần của ${s.producer_name} (người làm ban đầu)`, h('input', { name: 'producer_amount', type: 'number', min: 0, required: true })), fieldH(`Phần của ${s.repairer_name} (người sửa)`, h('input', { name: 'repairer_amount', type: 'number', min: 0, required: true })),
-      fieldH('Công sửa thêm (khoản riêng, nếu có)', h('input', { name: 'extra_amount', type: 'number', min: 0 })), fieldH('Căn cứ công sửa thêm', h('input', { name: 'extra_note' })),
+      ...(nMeta && nMeta.extra_enabled ? [fieldH('Công sửa thêm (khoản riêng)', h('input', { name: 'extra_amount', type: 'number', min: 0 })), fieldH('Căn cứ công sửa thêm', h('input', { name: 'extra_note' }))] : [h('p', { class: 'muted small', style: 'grid-column:1/-1' }, 'Công ty chưa áp dụng khoản công sửa bổ sung: chỉ chia tiền công định mức của số bộ này.')]),
       fieldH('Lý do phân bổ *', h('input', { name: 'reason', required: true })),
       h('div', { style: 'display:flex;align-items:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Gửi duyệt')));
     f.addEventListener('submit', async (e) => { e.preventDefault(); if (await tx(f.querySelector('button[type=submit]'), `/api/defects/labor-splits/${s.id}/propose`, Object.fromEntries(new FormData(f)), 'Đã gửi duyệt')) { close(); render(); } });
@@ -394,15 +399,22 @@ async function pageDossier(root) {
     h('div', { class: 'filters' }, orderSel, peopleSel, d.summary ? h('span', { class: 'small' }, `Hoàn thành ${d.summary.hoan_thanh + d.summary.khong_ap_dung}/${d.summary.tong} · chờ xác nhận ${d.summary.cho_xac_nhan} · đang làm ${d.summary.dang_thuc_hien} · chưa làm ${d.summary.chua_thuc_hien}`) : null));
   if (d.need_user) return put(root, head, vols, top, h('section', { class: 'card' }, h('p', { class: 'muted' }, 'Chọn nhân viên để xem Tập 03 của người đó.')));
   if (!d.items.length) return put(root, head, vols, top, h('section', { class: 'card' }, h('p', { class: 'muted' }, 'Chưa có lệnh nào.')));
-  const tbl = h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Việc / biểu mẫu', 'Số chứng từ', 'Người thực hiện', 'Người xác nhận', 'Trạng thái', 'Ngày hoàn thành', 'Còn thiếu / lý do', 'Hạn'].map(x => h('th', {}, x)))),
-    h('tbody', {}, d.items.map(x => h('tr', { style: 'cursor:pointer', onclick: () => dossierItemPanel(d, x) },
+  const tblOf = (list) => list.length ? h('div', { class: 'scroll' }, h('table', { class: 'cards' }, h('thead', {}, h('tr', {}, ['Việc / biểu mẫu', 'Số chứng từ', 'Người thực hiện', 'Người xác nhận', 'Trạng thái', 'Ngày hoàn thành', 'Còn thiếu / lý do', 'Hạn'].map(x => h('th', {}, x)))),
+    h('tbody', {}, list.map(x => h('tr', { style: 'cursor:pointer', onclick: () => dossierItemPanel(d, x) },
       h('td', { 'data-label': 'Việc', class: 'wrap' }, h('b', {}, x.label), h('div', { class: 'muted small' }, x.form + (x.manual ? ' · xác nhận tay' : ''))),
       h('td', { 'data-label': 'Số chứng từ', class: 'wrap' }, x.docs.length ? x.docs.map(d2 => d2.code).join(', ') : '—'),
       h('td', { 'data-label': 'Người thực hiện' }, [...new Set(x.docs.map(d2 => d2.performer).filter(Boolean))].join(', ') || x.marked_by || '—'),
       h('td', { 'data-label': 'Người xác nhận' }, [...new Set(x.docs.map(d2 => d2.confirmer).filter(Boolean))].join(', ') || x.confirmed_by || '—'),
       h('td', { 'data-label': 'Trạng thái' }, h('span', { class: 'lot-badge ' + (DST[x.status] || '') }, x.status_label)),
-      h('td', { 'data-label': 'Ngày hoàn thành' }, dd(x.completed_at)), h('td', { 'data-label': 'Còn thiếu', class: 'wrap small' }, x.missing || x.reason || ''), h('td', { 'data-label': 'Hạn' }, x.due_date ? dmy(x.due_date) : ''))))));
-  return put(root, head, vols, top, h('section', { class: 'card' }, tbl));
+      h('td', { 'data-label': 'Ngày hoàn thành' }, dd(x.completed_at)), h('td', { 'data-label': 'Còn thiếu', class: 'wrap small' }, x.missing || x.reason || ''), h('td', { 'data-label': 'Hạn' }, x.due_date ? dmy(x.due_date) : '')))))) : h('p', { class: 'muted small' }, 'Không có.');
+  // V2.12.6 mục 6 / V2.13.1: chia theo trách nhiệm người đang xem
+  const Z = (k) => d.items.filter(x => (x.zone || 'theo_doi') === k);
+  const zMine = Z('cua_toi');
+  return put(root, head, vols, top, typeof zone === 'function' ? [
+    zone('todo', 'Việc cần tôi xử lý', zMine.length ? tblOf(zMine) : emptyTodo(), { count: zMine.length }),
+    zone('watch', 'Chứng từ chờ người khác xác nhận', tblOf(Z('cho_nguoi_khac'))),
+    zone('watch', 'Thông tin chỉ để theo dõi', tblOf(Z('theo_doi')), { collapsed: !Z('theo_doi').length }),
+    zone('watch', 'Hồ sơ đã hoàn thành', tblOf(Z('da_xong')), { collapsed: true })] : h('section', { class: 'card' }, tblOf(d.items)));
 }
 function dossierItemPanel(d, x) {
   openPanel(`Tập ${d.vol} · ${x.label}`, (body, close) => {

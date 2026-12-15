@@ -47,6 +47,7 @@ async function pageMatList(root, type) {
       isBtp ? null : fieldH('Cách tính tiêu hao', sel('consume_method', [['dinh_muc', 'Theo định mức từng bộ'], ['chu_ky', 'Theo chu kỳ sử dụng'], ['dong_goi', 'Theo số hộp khi đóng gói']]), 'Định mức từng bộ: lưỡi, cước. Chu kỳ: keo, dây dù (cấp một lần dùng nhiều ngày). Số hộp: hộp, tem.'),
       fieldH('Đơn vị khi sử dụng', inp({}, 'use_unit'), 'Chỉ nhập khi sản xuất dùng đơn vị khác đơn vị nhập kho. Bỏ trống nếu giống nhau.', 'VD: nhập theo m, dùng theo cm'),
       fieldH('Hệ số quy đổi', inp({ type: 'number', step: 'any', min: 0 }, 'conv_factor'), '1 đơn vị nhập kho bằng bao nhiêu đơn vị sử dụng. Bỏ trống nếu không quy đổi.', 'VD: 1 m = 100 cm → nhập 100'),
+      isBtp ? null : fieldH('Thu hồi, tái sử dụng', sel('no_reuse', [['0', 'Được thu hồi sau khi QC kiểm đạt'], ['1', 'Không tái sử dụng sau khi đã qua sản xuất']]), 'Không tái sử dụng: dây thẻo đã qua sản xuất, tem, bao bì không đủ điều kiện. Lưỡi câu, hộp còn tốt: thu hồi được sau khi QC kiểm.', 'VD: Cước cắt thẻo → Không tái sử dụng'),
       fieldH('Tồn kho tối thiểu', inp({ type: 'number', min: 0 }, 'min_stock'), 'Tồn xuống dưới mức này thì phần mềm cảnh báo cần mua thêm. Tính theo đơn vị nhập kho.', 'VD: 20000'),
       state.me.sensitive ? fieldH('Giá vốn (đồng / 1 đơn vị nhập)', inp({ type: 'number', min: 0 }, 'unit_price'), 'Giá mua bình quân của 1 đơn vị nhập kho, dùng để tính giá thành. Chỉ kế toán, quản lý thấy.', 'VD: 350') : null];
   };
